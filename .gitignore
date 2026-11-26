@@ -10,4 +10,6 @@ coverage
 .env
 .env.*
 backups
+data/
+.gemini/
 chamluong.zip

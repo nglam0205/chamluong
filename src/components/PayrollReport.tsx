@@ -13,6 +13,7 @@ interface Props {
 function PayrollReport({ settings, summary, month }: Props) {
   const now = dayjs()
   const shiftPay = summary.basePay + summary.overtimePay
+  const showOvertime = settings.overtimeEnabled !== false
 
   return (
     <div className="payroll">
@@ -31,12 +32,7 @@ function PayrollReport({ settings, summary, month }: Props) {
         <span>
           Chuẩn/ngày: <strong>{settings.standardHoursPerDay} giờ</strong>
         </span>
-        <span>
-          Tăng ca:{' '}
-          <strong>
-            {settings.overtimeEnabled === false ? 'Tắt' : `×${settings.overtimeMultiplier}`}
-          </strong>
-        </span>
+        {showOvertime && <span>Tăng ca: <strong>×{settings.overtimeMultiplier}</strong></span>}
       </div>
 
       <table className="payroll-table">
@@ -46,7 +42,7 @@ function PayrollReport({ settings, summary, month }: Props) {
             <th>Thứ</th>
             <th className="left">Ca làm &amp; giờ</th>
             <th>Giờ thường</th>
-            <th>Giờ tăng ca</th>
+            {showOvertime && <th>Giờ tăng ca</th>}
             <th className="right">Lương ngày</th>
             <th className="right">Tổng ngày</th>
           </tr>
@@ -54,7 +50,7 @@ function PayrollReport({ settings, summary, month }: Props) {
         <tbody>
           {summary.days.length === 0 && (
             <tr>
-              <td colSpan={7} className="payroll-empty">
+              <td colSpan={showOvertime ? 7 : 6} className="payroll-empty">
                 Chưa có dữ liệu chấm công trong tháng này
               </td>
             </tr>
@@ -81,7 +77,7 @@ function PayrollReport({ settings, summary, month }: Props) {
                 </div>
               </td>
               <td>{formatHours(day.normalMinutes)}</td>
-              <td>{formatHours(day.overtimeMinutes)}</td>
+              {showOvertime && <td>{formatHours(day.overtimeMinutes)}</td>}
               <td className="right">{formatMoney(day.basePay + day.overtimePay, settings.currency)}</td>
               <td className="right strong">{formatMoney(day.totalWage, settings.currency)}</td>
             </tr>
@@ -91,7 +87,7 @@ function PayrollReport({ settings, summary, month }: Props) {
           <tr>
             <td colSpan={3}>TỔNG CỘNG ({summary.workdays} ngày)</td>
             <td>{formatHours(summary.normalMinutes)}</td>
-            <td>{formatHours(summary.overtimeMinutes)}</td>
+            {showOvertime && <td>{formatHours(summary.overtimeMinutes)}</td>}
             <td className="right">{formatMoney(shiftPay, settings.currency)}</td>
             <td className="right">{formatMoney(summary.totalWage, settings.currency)}</td>
           </tr>
@@ -102,9 +98,7 @@ function PayrollReport({ settings, summary, month }: Props) {
         <span>
           Tổng giờ làm: <strong>{formatHours(summary.workedMinutes)}</strong>
         </span>
-        <span>
-          Giờ tăng ca: <strong>{formatHours(summary.overtimeMinutes)}</strong>
-        </span>
+        {showOvertime && <span>Giờ tăng ca: <strong>{formatHours(summary.overtimeMinutes)}</strong></span>}
         <span>
           Tổng thu nhập: <strong>{formatMoney(summary.totalWage, settings.currency)}</strong>
         </span>

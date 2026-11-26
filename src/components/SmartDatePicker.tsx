@@ -66,6 +66,7 @@ export default function SmartDatePicker({
         open={open}
         onClose={() => setOpen(false)}
         placement="bottom"
+        push={false}
         height="auto"
         className="picker-sheet"
         title="Chọn ngày"

@@ -33,7 +33,7 @@ afterEach(() => {
 })
 
 describe('Excel export', () => {
-  it('tạo đủ 2 sheet và tổng đúng khi tắt tăng ca', async () => {
+  it('ẩn hoàn toàn cột tăng ca khi chức năng này tắt', async () => {
     const workbook = await buildPayrollWorkbook(summary, settings, 'Tháng 11/2026')
     expect(workbook.SheetNames).toEqual(['Bảng lương', 'Chi tiết ca'])
 
@@ -42,13 +42,13 @@ describe('Excel export', () => {
       { header: 1 },
     )
     const flat = infoRows.map((row) => row.join(' '))
-    expect(flat.some((line) => line.includes('Tăng ca: Tắt'))).toBe(true)
+    expect(flat.some((line) => line.includes('Tăng ca'))).toBe(false)
 
     const totalRow = infoRows.find((row) => row[0] === 'TỔNG CỘNG')
     expect(totalRow).toBeDefined()
     expect(totalRow?.[2]).toBe(1)
-    expect(totalRow?.[4]).toBe(0)
-    expect(totalRow?.[6]).toBe(500000)
+    expect(totalRow?.[4]).toBe(500000)
+    expect(totalRow?.[5]).toBe(500000)
 
     const detailRows = XLSX.utils.sheet_to_json<(string | number)[]>(
       workbook.Sheets['Chi tiết ca'],
@@ -56,8 +56,7 @@ describe('Excel export', () => {
     )
     const detail = detailRows.find((row) => row[0] === '02/11/2026')
     expect(detail?.[2]).toBe('Ca hành chính')
-    expect(detail?.[8]).toBe(0)
-    expect(detail?.[9]).toBe(500000)
+    expect(detail?.[8]).toBe(500000)
   })
 
   it('ghi giờ tăng ca vào Excel khi bật', async () => {

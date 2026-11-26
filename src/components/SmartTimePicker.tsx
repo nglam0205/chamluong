@@ -218,6 +218,7 @@ export default function SmartTimePicker({
             open={open}
             onClose={() => setOpen(false)}
             placement="bottom"
+            push={false}
             height="auto"
             className="picker-sheet time-sheet"
             title="Chọn giờ"

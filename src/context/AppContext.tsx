@@ -22,9 +22,7 @@ import {
   clearShifts as dbClearShifts,
   deleteShift as dbDeleteShift,
   deleteTemplate as dbDeleteTemplate,
-  listShifts,
-  listTemplates,
-  loadSettings,
+  loadData,
   putShift,
   putShifts,
   putTemplate,
@@ -116,11 +114,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     let cancelled = false
     async function load() {
       try {
-        const [storedShifts, storedSettings, storedTemplates] = await Promise.all([
-          listShifts(),
-          loadSettings(),
-          listTemplates(),
-        ])
+        const { shifts: storedShifts, settings: storedSettings, templates: storedTemplates } = await loadData()
         if (cancelled) return
         setShifts(sortShifts(storedShifts))
         if (storedSettings) setSettings(normalizeSettings(storedSettings))

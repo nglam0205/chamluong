@@ -5,6 +5,8 @@ import {
   DeleteOutlined,
   DesktopOutlined,
   MoonOutlined,
+  LockOutlined,
+  LogoutOutlined,
   SunOutlined,
   PlusOutlined,
   ReloadOutlined,
@@ -39,7 +41,10 @@ import { useEffect, useMemo, useState } from 'react'
 import { useApp } from '../context/AppContext'
 import { useThemeMode, type ThemeMode } from '../context/ThemeContext'
 import { DEFAULT_SETTINGS, ROUNDING_OPTIONS, SHIFT_TYPES } from '../lib/calc'
-import { exportBackup, parseBackupText } from '../lib/backup'
+import { parseBackupText } from '../lib/backup'
+import { downloadBackup } from '../lib/db'
+import { changePassword } from '../lib/db'
+import { useAuth } from '../context/AuthContext'
 import type { Settings } from '../types'
 import TemplateManager from './TemplateManager'
 
@@ -66,8 +71,10 @@ export default function SettingsPage() {
     clearAllShifts,
   } = useApp()
   const { modal, message, notification } = AntApp.useApp()
+  const { username, logout } = useAuth()
   const { mode, setMode } = useThemeMode()
   const [form] = Form.useForm<SettingsFormValues>()
+  const [passwordForm] = Form.useForm<{ currentPassword: string; newPassword: string; confirmPassword: string }>()
   const currency = Form.useWatch('currency', form) || '₫'
   const overtimeEnabled = Form.useWatch('overtimeEnabled', form) ?? settings.overtimeEnabled
   const standardHours = Form.useWatch('standardHoursPerDay', form) ?? settings.standardHoursPerDay
@@ -103,9 +110,34 @@ export default function SettingsPage() {
     }
   }
 
-  const handleBackup = () => {
-    exportBackup(settings, shifts, templates)
-    message.success(`Đã tải file sao lưu (${shifts.length} ca, ${templates.length} mẫu)`)
+  const handlePasswordChange = async (values: { currentPassword: string; newPassword: string }) => {
+    try {
+      await changePassword(values.currentPassword, values.newPassword)
+      passwordForm.resetFields()
+      message.success('Đã đổi mật khẩu')
+    } catch (error) { message.error(error instanceof Error ? error.message : 'Không đổi được mật khẩu') }
+  }
+
+  const handleLogout = () => {
+    modal.confirm({
+      title: 'Đăng xuất khỏi thiết bị này?',
+      content: 'Lần mở ứng dụng sau sẽ cần đăng nhập lại.',
+      okText: 'Đăng xuất', cancelText: 'Ở lại', okButtonProps: { danger: true },
+      onOk: () => logout(),
+    })
+  }
+
+  const handleBackup = async () => {
+    try {
+      const blob = await downloadBackup()
+      const url = URL.createObjectURL(blob)
+      const link = document.createElement('a')
+      link.href = url
+      link.download = `sao-luu-chamcong-${dayjs().format('YYYY-MM-DD')}.json`
+      link.click()
+      URL.revokeObjectURL(url)
+      message.success(`Đã tải file sao lưu (${shifts.length} ca, ${templates.length} mẫu)`)
+    } catch (error) { message.error(error instanceof Error ? error.message : 'Không tạo được sao lưu') }
   }
 
   const handleImport = async (file: File) => {
@@ -209,6 +241,21 @@ export default function SettingsPage() {
             ]}
           />
         </div>
+      </Card>
+
+      <Card
+        title={<Space><LockOutlined />Tài khoản & bảo mật</Space>}
+        style={{ marginTop: 16 }}
+      >
+        <Paragraph type="secondary">Đang đăng nhập: <Text strong>{username}</Text>. Thiết bị này sẽ được nhớ trong tối đa 10 năm, trừ khi bạn đăng xuất hoặc xóa cookie trình duyệt.</Paragraph>
+        <Form form={passwordForm} layout="vertical" onFinish={handlePasswordChange}>
+          <Row gutter={16}>
+            <Col xs={24} md={8}><Form.Item name="currentPassword" label="Mật khẩu hiện tại" rules={[{ required: true, message: 'Nhập mật khẩu hiện tại' }]}><Input.Password autoComplete="current-password" /></Form.Item></Col>
+            <Col xs={24} md={8}><Form.Item name="newPassword" label="Mật khẩu mới" rules={[{ required: true, min: 8, message: 'Mật khẩu cần ít nhất 8 ký tự' }]}><Input.Password autoComplete="new-password" /></Form.Item></Col>
+            <Col xs={24} md={8}><Form.Item name="confirmPassword" label="Nhập lại mật khẩu" dependencies={['newPassword']} rules={[{ required: true, message: 'Nhập lại mật khẩu mới' }, ({ getFieldValue }) => ({ validator(_, value) { return !value || getFieldValue('newPassword') === value ? Promise.resolve() : Promise.reject(new Error('Mật khẩu nhập lại chưa khớp')) } })]}><Input.Password autoComplete="new-password" /></Form.Item></Col>
+          </Row>
+          <Space wrap><Button htmlType="submit" icon={<LockOutlined />}>Đổi mật khẩu</Button><Button danger icon={<LogoutOutlined />} onClick={handleLogout}>Đăng xuất khỏi thiết bị này</Button></Space>
+        </Form>
       </Card>
 
       <Form<SettingsFormValues>

@@ -87,6 +87,7 @@ export default function SmartRangePicker({ value, onChange, presets }: Props) {
         open={open}
         onClose={() => setOpen(false)}
         placement="bottom"
+        push={false}
         height="92vh"
         className="picker-sheet"
         title="Chọn khoảng thời gian"

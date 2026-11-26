@@ -8,19 +8,20 @@ import './styles.css'
 import App from './App'
 import { AppProvider } from './context/AppContext'
 import { ThemeProvider, useThemeMode } from './context/ThemeContext'
+import { AuthProvider, useAuth } from './context/AuthContext'
+import LoginPage from './components/LoginPage'
 import { getThemeConfig } from './theme'
 
 dayjs.locale('vi')
 
 function Root() {
   const { resolvedTheme } = useThemeMode()
+  const { authenticated } = useAuth()
 
   return (
     <ConfigProvider locale={viVN} theme={getThemeConfig(resolvedTheme)}>
       <AntApp>
-        <AppProvider>
-          <App />
-        </AppProvider>
+        {authenticated ? <AppProvider><App /></AppProvider> : <LoginPage />}
       </AntApp>
     </ConfigProvider>
   )
@@ -29,7 +30,7 @@ function Root() {
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
     <ThemeProvider>
-      <Root />
+      <AuthProvider><Root /></AuthProvider>
     </ThemeProvider>
   </React.StrictMode>,
 )

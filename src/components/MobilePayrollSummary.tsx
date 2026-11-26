@@ -28,10 +28,7 @@ function MobilePayrollSummary({ summary, settings, onOpenFull }: Props) {
           <span>Tổng giờ</span>
           <strong>{formatHours(summary.workedMinutes)}</strong>
         </div>
-        <div>
-          <span>Tăng ca</span>
-          <strong>{formatHours(summary.overtimeMinutes)}</strong>
-        </div>
+        {settings.overtimeEnabled !== false && <div><span>Tăng ca</span><strong>{formatHours(summary.overtimeMinutes)}</strong></div>}
       </div>
 
       <div className="mp-days">

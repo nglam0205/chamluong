@@ -42,6 +42,7 @@ function csvEscape(value: string | number): string {
 
 export function exportCsv(shifts: Shift[], settings: Settings, filename: string): void {
   const rows = buildDetailRows(shifts, settings)
+  const showOvertime = settings.overtimeEnabled !== false
   const header = [
     'Ngày',
     'Thứ',
@@ -51,7 +52,7 @@ export function exportCsv(shifts: Shift[], settings: Settings, filename: string)
     'Kết thúc',
     'Giờ làm',
     'Giờ thường',
-    'Giờ tăng ca',
+    ...(showOvertime ? ['Giờ tăng ca'] : []),
     'Lương ca',
     'Ghi chú',
   ]
@@ -67,7 +68,7 @@ export function exportCsv(shifts: Shift[], settings: Settings, filename: string)
         row.end,
         (row.workedMinutes / 60).toFixed(2),
         (row.normalMinutes / 60).toFixed(2),
-        (row.overtimeMinutes / 60).toFixed(2),
+        ...(showOvertime ? [(row.overtimeMinutes / 60).toFixed(2)] : []),
         row.wage,
         row.note,
       ]
@@ -94,6 +95,7 @@ export async function buildPayrollWorkbook(
   const XLSX = await import('xlsx')
   const workbook = XLSX.utils.book_new()
 
+  const showOvertime = settings.overtimeEnabled !== false
   const info: (string | number)[][] = [
     ['BẢNG LƯƠNG'],
     [settings.companyName || 'Chấm công & Lương'],
@@ -101,12 +103,10 @@ export async function buildPayrollWorkbook(
     [`Nhân viên: ${settings.employeeName || '—'}`],
     [
       `Lương/giờ: ${settings.hourlyRate}`,
-      settings.overtimeEnabled === false
-        ? 'Tăng ca: Tắt'
-        : `Hệ số tăng ca: ${settings.overtimeMultiplier}`,
+      ...(showOvertime ? [`Hệ số tăng ca: ${settings.overtimeMultiplier}`] : []),
     ],
     [],
-    ['Ngày', 'Thứ', 'Số ca', 'Giờ thường', 'Giờ tăng ca', 'Lương ca', 'Tổng ngày'],
+    ['Ngày', 'Thứ', 'Số ca', 'Giờ thường', ...(showOvertime ? ['Giờ tăng ca'] : []), 'Lương ca', 'Tổng ngày'],
   ]
 
   for (const day of summary.days) {
@@ -115,7 +115,7 @@ export async function buildPayrollWorkbook(
       weekday(day.date),
       day.shifts.length,
       Number((day.normalMinutes / 60).toFixed(2)),
-      Number((day.overtimeMinutes / 60).toFixed(2)),
+      ...(showOvertime ? [Number((day.overtimeMinutes / 60).toFixed(2))] : []),
       day.basePay + day.overtimePay,
       day.totalWage,
     ])
@@ -127,13 +127,13 @@ export async function buildPayrollWorkbook(
     '',
     summary.shiftCount,
     Number((summary.normalMinutes / 60).toFixed(2)),
-    Number((summary.overtimeMinutes / 60).toFixed(2)),
+    ...(showOvertime ? [Number((summary.overtimeMinutes / 60).toFixed(2))] : []),
     summary.basePay + summary.overtimePay,
     summary.totalWage,
   ])
   info.push([])
   info.push([`Số ngày làm: ${summary.workdays}`, `Tổng giờ: ${formatHours(summary.workedMinutes)}`])
-  info.push([`Giờ tăng ca: ${formatHours(summary.overtimeMinutes)}`, `Tổng thu nhập: ${summary.totalWage} ${settings.currency}`])
+  info.push(showOvertime ? [`Giờ tăng ca: ${formatHours(summary.overtimeMinutes)}`, `Tổng thu nhập: ${summary.totalWage} ${settings.currency}`] : [`Tổng thu nhập: ${summary.totalWage} ${settings.currency}`])
 
   const sheet = XLSX.utils.aoa_to_sheet(info)
   sheet['!cols'] = [
@@ -141,7 +141,7 @@ export async function buildPayrollWorkbook(
     { wch: 8 },
     { wch: 8 },
     { wch: 12 },
-    { wch: 13 },
+    ...(showOvertime ? [{ wch: 13 }] : []),
     { wch: 14 },
     { wch: 15 },
   ]
@@ -161,7 +161,7 @@ export async function buildPayrollWorkbook(
       'Kết thúc',
       'Giờ làm',
       'Giờ thường',
-      'Giờ tăng ca',
+      ...(showOvertime ? ['Giờ tăng ca'] : []),
       'Lương ca',
       'Ghi chú',
     ],
@@ -174,7 +174,7 @@ export async function buildPayrollWorkbook(
       row.end,
       Number((row.workedMinutes / 60).toFixed(2)),
       Number((row.normalMinutes / 60).toFixed(2)),
-      Number((row.overtimeMinutes / 60).toFixed(2)),
+      ...(showOvertime ? [Number((row.overtimeMinutes / 60).toFixed(2))] : []),
       row.wage,
       row.note,
     ]),
@@ -189,7 +189,7 @@ export async function buildPayrollWorkbook(
     { wch: 10 },
     { wch: 12 },
     { wch: 10 },
-    { wch: 12 },
+    ...(showOvertime ? [{ wch: 12 }] : []),
     { wch: 12 },
     { wch: 24 },
   ]

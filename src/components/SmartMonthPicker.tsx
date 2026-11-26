@@ -68,6 +68,7 @@ export default function SmartMonthPicker({
         open={open}
         onClose={() => setOpen(false)}
         placement="bottom"
+        push={false}
         height="auto"
         className="picker-sheet"
         title="Chọn tháng"
