@@ -13,11 +13,13 @@ import {
   App as AntApp,
   Button,
   Card,
+  Checkbox,
   Drawer,
   Dropdown,
   Empty,
   Grid,
   List,
+  Modal,
   Select,
   Space,
   Table,
@@ -43,8 +45,22 @@ import {
   monthLabel,
   weekday,
 } from '../lib/format'
-import { exportCsv, exportPng, exportXlsx, printPayroll } from '../lib/export'
-import type { ShiftCalc, ShiftType } from '../types'
+import { formatClockRange } from '../lib/time'
+import {
+  DETAIL_COLUMN_KEYS,
+  EXPORT_COLUMN_GROUPS,
+  REPORT_COLUMN_KEYS,
+  clearExportColumns,
+  defaultExportSelection,
+  exportCsv,
+  exportPng,
+  exportXlsx,
+  normalizeExportSelection,
+  printPayroll,
+  selectAllExportColumns,
+  type ExportColumnSelection,
+} from '../lib/export'
+import type { Settings, ShiftCalc, ShiftType } from '../types'
 import SmartRangePicker, { type RangePreset } from './SmartRangePicker'
 import PayrollReport from './PayrollReport'
 import AttendanceTextModal from './AttendanceTextModal'
@@ -56,6 +72,22 @@ interface Row {
   key: string
   date: string
   calc: ShiftCalc
+}
+
+const EXPORT_SELECTION_STORAGE_KEY = 'chamluong-export-columns'
+
+function loadExportSelection(settings: Settings): ExportColumnSelection {
+  if (typeof localStorage === 'undefined') return defaultExportSelection(settings)
+  try {
+    const raw = localStorage.getItem(EXPORT_SELECTION_STORAGE_KEY)
+    if (!raw) return defaultExportSelection(settings)
+    return normalizeExportSelection(
+      JSON.parse(raw) as Partial<ExportColumnSelection>,
+      settings,
+    )
+  } catch {
+    return defaultExportSelection(settings)
+  }
 }
 
 export default function HistoryPage() {
@@ -73,11 +105,28 @@ export default function HistoryPage() {
   const [typeFilter, setTypeFilter] = useState<ShiftType | 'all'>('all')
   const [textOpen, setTextOpen] = useState(false)
   const [fullPayrollOpen, setFullPayrollOpen] = useState(false)
+  const [exportFormat, setExportFormat] = useState<'excel' | 'csv' | 'pdf' | 'png'>('excel')
+  const [exportOpen, setExportOpen] = useState(false)
+  const [exportSelection, setExportSelection] = useState<ExportColumnSelection>(() =>
+    loadExportSelection(settings),
+  )
 
   useEffect(() => {
     const start = dayjs(`${month}-01`).startOf('month')
     setRange([start, start.endOf('month')])
   }, [month])
+
+  useEffect(() => {
+    setExportSelection((current) => normalizeExportSelection(current, settings))
+  }, [settings])
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(EXPORT_SELECTION_STORAGE_KEY, JSON.stringify(exportSelection))
+    } catch {
+      // Trình duyệt chặn localStorage — bỏ qua, lựa chọn vẫn dùng trong phiên này.
+    }
+  }, [exportSelection])
 
   const monthShifts = useMemo(
     () => shifts.filter((shift) => shift.date.startsWith(month)),
@@ -170,12 +219,10 @@ export default function HistoryPage() {
     {
       title: 'Giờ làm',
       key: 'time',
-      width: 140,
+      width: 165,
       render: (_, row) => (
         <div className="date-cell">
-          <Text>
-            {row.calc.shift.start} – {row.calc.shift.end}
-          </Text>
+          <Text>{formatClockRange(row.calc.shift.start, row.calc.shift.end)}</Text>
           <Text type="secondary">{formatDuration(row.calc.workedMinutes)}</Text>
         </div>
       ),
@@ -256,7 +303,20 @@ export default function HistoryPage() {
 
   const openFullPayroll = useCallback(() => setFullPayrollOpen(true), [])
 
-  const handleExport = async (key: string) => {
+  const visibleExportGroups = useMemo(() => {
+    if (exportFormat === 'excel') return EXPORT_COLUMN_GROUPS
+    const allowed = exportFormat === 'csv' ? DETAIL_COLUMN_KEYS : REPORT_COLUMN_KEYS
+    return EXPORT_COLUMN_GROUPS.map((group) => ({
+      ...group,
+      columns: group.columns.filter((column) => allowed.includes(column.key)),
+    })).filter((group) => group.columns.length > 0)
+  }, [exportFormat])
+
+  const runExport = async (
+    key: string,
+    selection?: ExportColumnSelection,
+  ): Promise<boolean> => {
+    const chosen = normalizeExportSelection(selection ?? exportSelection, settings)
     try {
       if (key === 'excel') {
         await exportXlsx(
@@ -264,6 +324,7 @@ export default function HistoryPage() {
           settings,
           monthLabel(month),
           `bang-luong-${month}.xlsx`,
+          chosen,
         )
         message.success('Đã xuất Excel')
       } else if (key === 'csv') {
@@ -271,6 +332,7 @@ export default function HistoryPage() {
           filteredShifts,
           settings,
           `cham-cong-${range[0].format('YYYYMMDD')}-${range[1].format('YYYYMMDD')}.csv`,
+          chosen,
         )
         message.success('Đã xuất CSV')
       } else if (key === 'png') {
@@ -290,9 +352,25 @@ export default function HistoryPage() {
       } else if (key === 'text') {
         setTextOpen(true)
       }
+      return true
     } catch (error) {
       message.error(error instanceof Error ? error.message : 'Xuất dữ liệu thất bại')
+      return false
     }
+  }
+
+  const handleExport = (key: string) => {
+    if (key === 'excel' || key === 'csv' || key === 'pdf' || key === 'png') {
+      setExportFormat(key)
+      setExportOpen(true)
+      return
+    }
+    void runExport(key)
+  }
+
+  const handleConfirmExport = async () => {
+    const ok = await runExport(exportFormat, exportSelection)
+    if (ok) setExportOpen(false)
   }
 
   const exportMenu = {
@@ -313,7 +391,7 @@ export default function HistoryPage() {
       { key: 'csv', icon: <FileTextOutlined />, label: 'CSV dữ liệu đang lọc' },
     ],
     onClick: ({ key }: { key: string }) => {
-      void handleExport(key)
+      handleExport(key)
     },
   }
 
@@ -329,6 +407,20 @@ export default function HistoryPage() {
     ],
     [monthStart],
   )
+
+  const exportTitle = {
+    excel: 'Chọn cột xuất Excel',
+    csv: 'Chọn cột xuất CSV',
+    pdf: 'Chọn cột in / lưu PDF',
+    png: 'Chọn cột xuất ảnh PNG',
+  }[exportFormat]
+
+  const exportOkText = {
+    excel: 'Xuất Excel',
+    csv: 'Xuất CSV',
+    pdf: 'In / Lưu PDF',
+    png: 'Xuất ảnh PNG',
+  }[exportFormat]
 
   return (
     <div className="page history-page">
@@ -460,7 +552,7 @@ export default function HistoryPage() {
                     </Space>
                     <Text strong>{row.calc.shift.name}</Text>
                     <Text type="secondary">
-                      {row.calc.shift.start}–{row.calc.shift.end} ·{' '}
+                      {formatClockRange(row.calc.shift.start, row.calc.shift.end)} ·{' '}
                       {formatDuration(row.calc.workedMinutes)}
                       {row.calc.overtimeMinutes > 0
                         ? ` · TC ${formatDuration(row.calc.overtimeMinutes)}`
@@ -480,7 +572,7 @@ export default function HistoryPage() {
             columns={columns}
             dataSource={rows}
             size="middle"
-            scroll={{ x: 940 }}
+            scroll={{ x: 965 }}
             pagination={{ pageSize: 15, showSizeChanger: false }}
             summary={() => (
               <Table.Summary fixed>
@@ -542,7 +634,12 @@ export default function HistoryPage() {
           />
         ) : (
           <div className="payroll-scroll">
-            <PayrollReport settings={settings} summary={monthSummary} month={month} />
+            <PayrollReport
+              settings={settings}
+              summary={monthSummary}
+              month={month}
+              columns={exportSelection}
+            />
           </div>
         )}
       </Card>
@@ -554,9 +651,88 @@ export default function HistoryPage() {
         title={`Bảng lương ${monthLabel(month)}`}
       >
         <div className="payroll-scroll">
-          <PayrollReport settings={settings} summary={monthSummary} month={month} />
+          <PayrollReport
+            settings={settings}
+            summary={monthSummary}
+            month={month}
+            columns={exportSelection}
+          />
         </div>
       </Drawer>
+
+      <Modal
+        open={exportOpen}
+        onCancel={() => setExportOpen(false)}
+        onOk={() => void handleConfirmExport()}
+        title={exportTitle}
+        okText={exportOkText}
+        cancelText="Hủy"
+        width={620}
+      >
+        <Space direction="vertical" size={14} style={{ width: '100%' }}>
+          <Text type="secondary">
+            Chọn các cột cần đưa vào báo cáo. Cột <Text strong>Làm</Text> và{' '}
+            <Text strong>Về</Text> là giờ bắt đầu và kết thúc ca. Ca qua đêm có giờ Về
+            kèm <Text strong>(+1)</Text> và cột <Text strong>Qua đêm</Text> = Có — kết
+            thúc vào ngày hôm sau.
+          </Text>
+          {exportFormat === 'excel' && (
+            <Text type="secondary">
+              Cột “Số ca” chỉ có trong sheet Bảng lương; “Ca”, “Loại ca”, “Giờ làm”,
+              “Ghi chú” chỉ có trong sheet Chi tiết ca.
+            </Text>
+          )}
+          {visibleExportGroups.map((group) => (
+            <div key={group.key}>
+              <Text strong>{group.label}</Text>
+              <div className="export-column-grid">
+                {group.columns.map((column) => {
+                  const disabled =
+                    column.key === 'date' ||
+                    (column.requiresOvertime && settings.overtimeEnabled === false)
+                  return (
+                    <Checkbox
+                      key={column.key}
+                      checked={exportSelection[column.key]}
+                      disabled={disabled}
+                      onChange={(event) =>
+                        setExportSelection((current) =>
+                          normalizeExportSelection(
+                            { ...current, [column.key]: event.target.checked },
+                            settings,
+                          ),
+                        )
+                      }
+                    >
+                      {column.label}
+                    </Checkbox>
+                  )
+                })}
+              </div>
+            </div>
+          ))}
+          <Space wrap>
+            <Button
+              size="small"
+              onClick={() => setExportSelection(defaultExportSelection(settings))}
+            >
+              Mặc định
+            </Button>
+            <Button
+              size="small"
+              onClick={() => setExportSelection(selectAllExportColumns(settings))}
+            >
+              Chọn tất cả
+            </Button>
+            <Button
+              size="small"
+              onClick={() => setExportSelection(clearExportColumns(settings))}
+            >
+              Bỏ chọn
+            </Button>
+          </Space>
+        </Space>
+      </Modal>
 
       <AttendanceTextModal
         open={textOpen}
@@ -565,12 +741,22 @@ export default function HistoryPage() {
       />
 
       <div className="png-export-node" ref={pngRef} aria-hidden>
-        <PayrollReport settings={settings} summary={monthSummary} month={month} />
+        <PayrollReport
+          settings={settings}
+          summary={monthSummary}
+          month={month}
+          columns={exportSelection}
+        />
       </div>
 
       {createPortal(
         <div className="print-root">
-          <PayrollReport settings={settings} summary={monthSummary} month={month} />
+          <PayrollReport
+            settings={settings}
+            summary={monthSummary}
+            month={month}
+            columns={exportSelection}
+          />
         </div>,
         document.body,
       )}

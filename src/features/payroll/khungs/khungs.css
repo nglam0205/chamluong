@@ -1,0 +1,12 @@
+/**
+ * Tailwind cho lớp UI mới (src/features/payroll/**).
+ *
+ * Cố ý KHÔNG import preflight: app đang dùng antd + styles.css riêng, preflight
+ * (reset toàn cục) sẽ phá giao diện hiện có. Chỉ nạp theme + utilities.
+ *
+ * Token CSS (--surface, --text, --primary...) đã có sẵn trong src/styles.css,
+ * nên component mới dùng chung token với UI cũ -> dark mode tự khớp.
+ */
+@layer theme, base, components, utilities;
+@import 'tailwindcss/theme.css' layer(theme);
+@import 'tailwindcss/utilities.css' layer(utilities);

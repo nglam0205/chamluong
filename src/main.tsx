@@ -5,6 +5,8 @@ import viVN from 'antd/locale/vi_VN'
 import dayjs from 'dayjs'
 import 'dayjs/locale/vi'
 import './styles.css'
+// Tailwind utilities cho lớp UI payroll mới (không kèm preflight -> không phá antd).
+import './features/payroll/khungs/khungs.css'
 import App from './App'
 import { AppProvider } from './context/AppContext'
 import { ThemeProvider, useThemeMode } from './context/ThemeContext'

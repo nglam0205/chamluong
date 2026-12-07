@@ -2,7 +2,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as XLSX from 'xlsx'
 import type { Settings, Shift } from '../types'
 import { DEFAULT_SETTINGS, computePeriod } from './calc'
-import { buildPayrollWorkbook, exportPng, printPayroll } from './export'
+import {
+  buildPayrollWorkbook,
+  defaultExportSelection,
+  exportPng,
+  printPayroll,
+} from './export'
 
 const settings: Settings = {
   ...DEFAULT_SETTINGS,
@@ -43,20 +48,40 @@ describe('Excel export', () => {
     )
     const flat = infoRows.map((row) => row.join(' '))
     expect(flat.some((line) => line.includes('Tăng ca'))).toBe(false)
+    expect(flat.some((line) => line.includes('Ca ngày: 1 ca · 10 h'))).toBe(true)
+    expect(flat.some((line) => line.includes('Ca đêm: 0 ca · 0 h'))).toBe(true)
 
     const totalRow = infoRows.find((row) => row[0] === 'TỔNG CỘNG')
     expect(totalRow).toBeDefined()
     expect(totalRow?.[2]).toBe(1)
-    expect(totalRow?.[4]).toBe(500000)
-    expect(totalRow?.[5]).toBe(500000)
+    expect(totalRow?.[7]).toBe(500000)
+    expect(totalRow?.[8]).toBe(500000)
 
     const detailRows = XLSX.utils.sheet_to_json<(string | number)[]>(
       workbook.Sheets['Chi tiết ca'],
       { header: 1 },
     )
+    const detailHeader = detailRows[0]
+    expect(detailHeader?.[4]).toBe('Làm')
+    expect(detailHeader?.[5]).toBe('Về')
+    expect(detailHeader?.[6]).toBe('Qua đêm')
     const detail = detailRows.find((row) => row[0] === '02/11/2026')
     expect(detail?.[2]).toBe('Ca hành chính')
-    expect(detail?.[8]).toBe(500000)
+    expect(detail?.[4]).toBe('08:00')
+    expect(detail?.[5]).toBe('18:00')
+    expect(detail?.[6]).toBe('Không')
+    expect(detail?.[9]).toBe(500000)
+
+    const summarySheet = workbook.Sheets['Bảng lương']
+    expect(summarySheet['!autofilter']).toEqual({ ref: 'A7:I8' })
+    expect(summarySheet['G8'].z).toBe('0.00')
+    expect(summarySheet['I8'].z).toBe('#,##0')
+    expect(summarySheet['I10'].z).toBe('#,##0')
+    expect(summarySheet['!merges']?.[0]).toEqual({
+      s: { r: 0, c: 0 },
+      e: { r: 0, c: 8 },
+    })
+    expect(workbook.Sheets['Chi tiết ca']['!autofilter']).toEqual({ ref: 'A1:K2' })
   })
 
   it('ghi giờ tăng ca vào Excel khi bật', async () => {
@@ -68,8 +93,85 @@ describe('Excel export', () => {
       { header: 1 },
     )
     const totalRow = infoRows.find((row) => row[0] === 'TỔNG CỘNG')
-    expect(totalRow?.[4]).toBe(2)
-    expect(totalRow?.[6]).toBe(550000)
+    expect(totalRow?.[6]).toBe(8)
+    expect(totalRow?.[7]).toBe(2)
+    expect(totalRow?.[8]).toBe(550000)
+    expect(totalRow?.[9]).toBe(550000)
+  })
+
+  it('cho phép chọn cột Làm/Về khi xuất báo cáo', async () => {
+    const selection = {
+      ...defaultExportSelection(settings),
+      date: true,
+      weekday: false,
+      name: false,
+      type: false,
+      shiftCount: false,
+      start: true,
+      end: true,
+      worked: false,
+      normal: false,
+      overtime: false,
+      wage: true,
+      total: false,
+      note: false,
+    }
+    const workbook = await buildPayrollWorkbook(summary, settings, 'Tháng 11/2026', selection)
+
+    const infoRows = XLSX.utils.sheet_to_json<(string | number)[]>(
+      workbook.Sheets['Bảng lương'],
+      { header: 1 },
+    )
+    expect(infoRows[6]).toEqual(['Ngày', 'Làm', 'Về', 'Qua đêm', 'Lương ca'])
+    const totalRow = infoRows.find((row) => row[0] === 'TỔNG CỘNG')
+    expect(totalRow).toEqual(['TỔNG CỘNG', '', '', '', 500000])
+
+    const detailRows = XLSX.utils.sheet_to_json<(string | number)[]>(
+      workbook.Sheets['Chi tiết ca'],
+      { header: 1 },
+    )
+    expect(detailRows[0]).toEqual(['Ngày', 'Làm', 'Về', 'Qua đêm', 'Lương ca'])
+    expect(detailRows[1]).toEqual(['02/11/2026', '08:00', '18:00', 'Không', 500000])
+  })
+
+  it('đánh dấu ca qua đêm bằng (+1) và cột Qua đêm', async () => {
+    const nightShifts: Shift[] = [
+      {
+        id: 'shift-night',
+        date: '2026-11-03',
+        name: 'Ca đêm',
+        type: 'night',
+        start: '22:00',
+        end: '06:00',
+        createdAt: 0,
+        updatedAt: 0,
+      },
+    ]
+    const nightSummary = computePeriod(nightShifts, settings)
+    const workbook = await buildPayrollWorkbook(nightSummary, settings, 'Tháng 11/2026')
+
+    const infoRows = XLSX.utils.sheet_to_json<(string | number)[]>(
+      workbook.Sheets['Bảng lương'],
+      { header: 1 },
+    )
+    const summaryRow = infoRows.find((row) => row[0] === '03/11/2026')
+    expect(summaryRow?.[3]).toBe('22:00')
+    expect(summaryRow?.[4]).toBe('06:00 (+1)')
+    expect(summaryRow?.[5]).toBe('Có')
+
+    const detailRows = XLSX.utils.sheet_to_json<(string | number)[]>(
+      workbook.Sheets['Chi tiết ca'],
+      { header: 1 },
+    )
+    const detailRow = detailRows.find((row) => row[0] === '03/11/2026')
+    expect(detailRow?.[4]).toBe('22:00')
+    expect(detailRow?.[5]).toBe('06:00 (+1)')
+    expect(detailRow?.[6]).toBe('Có')
+
+    const flat = infoRows.map((row) => row.join(' '))
+    expect(flat.some((line) => line.includes('Ca qua đêm: 1'))).toBe(true)
+    expect(flat.some((line) => line.includes('Ca ngày: 0 ca · 0 h'))).toBe(true)
+    expect(flat.some((line) => line.includes('Ca đêm: 1 ca · 8 h'))).toBe(true)
   })
 })
 

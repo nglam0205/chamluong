@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { formatClockShort, parseTimeInput } from './time'
+import {
+  clockEdge,
+  formatClockRange,
+  formatClockShort,
+  latestClockEnd,
+  parseTimeInput,
+} from './time'
 
 describe('parseTimeInput', () => {
   it('nhận giờ nhập tay phổ biến', () => {
@@ -32,5 +38,29 @@ describe('formatClockShort', () => {
     expect(formatClockShort('07:00')).toBe('7h')
     expect(formatClockShort('06:30')).toBe('6h30')
     expect(formatClockShort('22:45')).toBe('22h45')
+  })
+})
+
+describe('ca qua đêm', () => {
+  it('đánh dấu (+1) cho giờ kết thúc qua đêm', () => {
+    expect(clockEdge('22:00', '06:00')).toEqual({
+      time: '06:00',
+      label: '06:00 (+1)',
+      overnight: true,
+      dayOffset: 1,
+    })
+    expect(clockEdge('08:00', '17:00')).toEqual({
+      time: '17:00',
+      label: '17:00',
+      overnight: false,
+      dayOffset: 0,
+    })
+    expect(formatClockRange('22:00', '06:00')).toBe('22:00 – 06:00 (+1)')
+  })
+
+  it('chọn ca kết thúc muộn nhất kể cả khi ca khác bắt đầu sau', () => {
+    const night = { start: '22:00', end: '06:00' }
+    const late = { start: '23:00', end: '23:30' }
+    expect(latestClockEnd([late, night])).toBe(night)
   })
 })

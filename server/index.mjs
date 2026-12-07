@@ -4,6 +4,7 @@ import { dirname, extname, join, normalize, resolve } from 'node:path'
 import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { fileURLToPath } from 'node:url'
+import { createTelegramBot } from './telegram.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const root = resolve(here, '..')
@@ -20,6 +21,7 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS shifts (id TEXT PRIMARY KEY, data TEXT NOT NULL, date TEXT NOT NULL, start TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS templates (id TEXT PRIMARY KEY, data TEXT NOT NULL, start TEXT NOT NULL, name TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, data TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS telegram_chats (chat_id TEXT PRIMARY KEY, title TEXT NOT NULL, username TEXT, registered_at INTEGER NOT NULL);
   INSERT OR IGNORE INTO migrations(id, applied_at) VALUES (1, datetime('now'));
 `)
 
@@ -46,6 +48,21 @@ if (!db.prepare('SELECT 1 FROM migrations WHERE id=2').get()) {
     }
   }
   db.prepare("INSERT INTO migrations(id, applied_at) VALUES (2, datetime('now'))").run()
+}
+if (!db.prepare('SELECT 1 FROM migrations WHERE id=3').get()) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS telegram_chats (chat_id TEXT PRIMARY KEY, title TEXT NOT NULL, username TEXT, registered_at INTEGER NOT NULL);
+  `)
+  db.prepare("INSERT INTO migrations(id, applied_at) VALUES (3, datetime('now'))").run()
+}
+
+const telegramEnvToken = (process.env.CHAMLUONG_TELEGRAM_TOKEN || '').trim()
+if (telegramEnvToken && !db.prepare("SELECT 1 FROM settings WHERE key='telegram'").get()) {
+  db.prepare("INSERT INTO settings(key,data) VALUES('telegram',?)").run(JSON.stringify({
+    botToken: telegramEnvToken,
+    enabled: true,
+    notifyTime: process.env.CHAMLUONG_TELEGRAM_TIME || '23:59',
+  }))
 }
 
 const json = (res, status, value) => {
@@ -74,6 +91,8 @@ const requireAuth = (req, res, csrf = false) => {
 const rows = (table, order) => db.prepare(`SELECT data FROM ${table} ORDER BY ${order}`).all().map(row => JSON.parse(row.data))
 const escapeId = value => typeof value === 'string' && value.length <= 128 && /^[a-zA-Z0-9_-]+$/.test(value)
 const upsert = (table, data, extra) => db.prepare(`INSERT INTO ${table}(id, data, ${extra.map(x => x[0]).join(', ')}) VALUES (?, ?, ${extra.map(() => '?').join(', ')}) ON CONFLICT(id) DO UPDATE SET data=excluded.data, ${extra.map(x => `${x[0]}=excluded.${x[0]}`).join(', ')}`).run(data.id, JSON.stringify(data), ...extra.map(x => x[1]))
+
+const telegram = createTelegramBot({ db, log: console.log })
 
 const mime = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.woff2': 'font/woff2' }
 const server = createServer(async (req, res) => {
@@ -108,6 +127,13 @@ const server = createServer(async (req, res) => {
     if (path === '/api/auth/logout' && req.method === 'POST') { const s = requireAuth(req, res, true); if (!s) return; db.prepare('DELETE FROM sessions WHERE id=?').run(s.id); res.setHeader('Set-Cookie', 'chamluong_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0'); return json(res, 200, { ok: true }) }
     if (!path.startsWith('/api/')) return serveFile(path, res)
     const session = requireAuth(req, res, req.method !== 'GET'); if (!session) return
+    if (path === '/api/telegram' && req.method === 'GET') return json(res, 200, telegram.status())
+    if (path === '/api/telegram' && req.method === 'PUT') { const data = await readJson(req); return json(res, 200, await telegram.updateSettings(data)) }
+    if (path === '/api/telegram' && req.method === 'DELETE') { return json(res, 200, await telegram.clear()) }
+    if (path === '/api/telegram/code' && req.method === 'POST') return json(res, 200, telegram.regenerateCode())
+    if (path === '/api/telegram/test' && req.method === 'POST') { const { chatId } = await readJson(req); return json(res, 200, await telegram.sendTest(chatId)) }
+    if (path === '/api/telegram/send' && req.method === 'POST') { const { kind, month, chatId } = await readJson(req); return json(res, 200, await telegram.sendNow(kind, month, chatId)) }
+    if (path.startsWith('/api/telegram/chats/') && req.method === 'DELETE') { const chatId = decodeURIComponent(path.slice('/api/telegram/chats/'.length)); if (!chatId) return json(res, 400, { error: 'Chat ID không hợp lệ.' }); return json(res, 200, telegram.removeChat(chatId)) }
     if (path === '/api/data' && req.method === 'GET') return json(res, 200, { shifts: rows('shifts', 'date, start'), templates: rows('templates', 'start, name'), settings: JSON.parse(db.prepare("SELECT data FROM settings WHERE key='main'").get()?.data || 'null') })
     if (path === '/api/shifts' && req.method === 'POST') { const data = await readJson(req); if (!escapeId(data.id)) return json(res, 400, { error: 'Ca làm không hợp lệ.' }); upsert('shifts', data, [['date', data.date], ['start', data.start]]); return json(res, 200, { ok: true }) }
     if (path.startsWith('/api/shifts/') && req.method === 'DELETE') { const id = decodeURIComponent(path.slice(12)); if (!escapeId(id)) return json(res, 400, { error: 'ID không hợp lệ.' }); db.prepare('DELETE FROM shifts WHERE id=?').run(id); return json(res, 200, { ok: true }) }
@@ -138,3 +164,4 @@ function serveFile(path, res) {
 }
 const port = Number(process.env.PORT || 3000)
 server.listen(port, '127.0.0.1', () => console.log(`Chấm công is running at http://localhost:${port}`))
+void telegram.start()

@@ -1,3 +1,6 @@
+import { timeToMinutes } from './calc'
+import type { ShiftType } from '../types'
+
 export function pad2(value: number): string {
   return String(Math.max(0, Math.trunc(value))).padStart(2, '0')
 }
@@ -37,4 +40,68 @@ export function formatClockShort(time: string): string {
   const minute = Number(m)
   if (!Number.isFinite(hour) || !Number.isFinite(minute)) return time
   return minute === 0 ? `${hour}h` : `${hour}h${pad2(minute)}`
+}
+
+export interface ClockEdge {
+  /** Giờ gốc dạng "HH:mm". */
+  time: string
+  /** Giờ hiển thị, kèm "(+1)" nếu kết thúc vào ngày hôm sau. */
+  label: string
+  /** Ca kết thúc vào ngày hôm sau (qua đêm). */
+  overnight: boolean
+  /** Số ngày chênh lệch của giờ kết thúc so với ngày bắt đầu. */
+  dayOffset: number
+}
+
+/** Ca qua đêm khi giờ kết thúc nhỏ hơn giờ bắt đầu. */
+export function isOvernight(start: string, end: string): boolean {
+  return timeToMinutes(end) < timeToMinutes(start)
+}
+
+/** Ca đêm: được đánh dấu loại "Ca đêm" hoặc có giờ kết thúc sang ngày hôm sau. */
+export function isNightShift(shift: {
+  type: ShiftType
+  start: string
+  end: string
+}): boolean {
+  return shift.type === 'night' || isOvernight(shift.start, shift.end)
+}
+
+/**
+ * Giờ kết thúc kèm dấu "(+1)" cho ca qua đêm.
+ * Ví dụ: 22:00–06:00 -> về "06:00 (+1)".
+ */
+export function clockEdge(start: string, end: string): ClockEdge {
+  const overnight = isOvernight(start, end)
+  return {
+    time: end,
+    label: overnight ? `${end} (+1)` : end,
+    overnight,
+    dayOffset: overnight ? 1 : 0,
+  }
+}
+
+/** "22:00 – 06:00 (+1)" */
+export function formatClockRange(start: string, end: string): string {
+  return `${start} – ${clockEdge(start, end).label}`
+}
+
+/**
+ * Chọn ca có giờ kết thúc thực tế muộn nhất trong ngày.
+ * Ca qua đêm được cộng thêm 24h để so sánh đúng với ca ban ngày.
+ */
+export function latestClockEnd<T extends { start: string; end: string }>(
+  shifts: T[],
+): T | undefined {
+  let latest: T | undefined
+  let latestEnd = Number.NEGATIVE_INFINITY
+  for (const shift of shifts) {
+    const end =
+      timeToMinutes(shift.end) + (isOvernight(shift.start, shift.end) ? 1440 : 0)
+    if (end > latestEnd) {
+      latest = shift
+      latestEnd = end
+    }
+  }
+  return latest
 }
