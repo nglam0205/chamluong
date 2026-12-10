@@ -1,5 +1,4 @@
 import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto'
-import { createTelegramBot } from '../server/telegram.mjs'
 
 // Chỉ dùng để tránh chạy ensureInitialUser trên mọi request trong cùng isolate.
 let initialized = false
@@ -93,7 +92,7 @@ function upsertStatement(env, table, data, extra) {
 }
 
 /**
- * Tạo tài khoản admin đầu tiên và seed cấu hình Telegram từ biến môi trường.
+ * Tạo tài khoản admin đầu tiên.
  * Chạy lazy trong fetch (không chạy top-level) vì Workers không có I/O đồng bộ.
  */
 async function ensureInitialUser(env) {
@@ -115,59 +114,12 @@ async function ensureInitialUser(env) {
     console.log(`Created initial account: ${username}`)
   }
 
-  const envToken = (env.CHAMLUONG_TELEGRAM_TOKEN || '').trim()
-  if (envToken) {
-    const row = await one(env, "SELECT data FROM settings WHERE key='telegram'")
-    let config = {}
-    if (row) {
-      try {
-        config = JSON.parse(row.data)
-      } catch {
-        config = {}
-      }
-    }
-    if (!config.botToken) {
-      const next = {
-        ...config,
-        botToken: envToken,
-        enabled: config.enabled !== false,
-        notifyTime: config.notifyTime || env.CHAMLUONG_TELEGRAM_TIME || '23:59',
-      }
-      await run(
-        env,
-        "INSERT INTO settings(key,data) VALUES('telegram',?) ON CONFLICT(key) DO UPDATE SET data=excluded.data",
-        JSON.stringify(next),
-      )
-    }
-  }
-
   initialized = true
 }
 
-async function handleApi(request, env, url, ctx) {
+async function handleApi(request, env, url) {
   const path = url.pathname
   const method = request.method
-  const telegram = createTelegramBot({ env, log: (...args) => console.log(...args) })
-
-  // Telegram gọi webhook mà không có cookie/CSRF của ứng dụng.
-  if (path.startsWith('/api/telegram/webhook/') && method === 'POST') {
-    const secret = decodeURIComponent(path.slice('/api/telegram/webhook/'.length))
-    if (!(await telegram.verifyWebhookSecret(secret))) {
-      return jsonResponse(403, { error: 'Webhook không hợp lệ.' })
-    }
-    let update
-    try {
-      update = await request.json()
-    } catch {
-      return jsonResponse(400, { error: 'JSON không hợp lệ' })
-    }
-    ctx.waitUntil(
-      telegram
-        .handleUpdate(update)
-        .catch((error) => console.error('Telegram webhook:', error)),
-    )
-    return new Response('ok', { status: 200 })
-  }
 
   if (path === '/api/auth/status' && method === 'GET') {
     const session = await sessionFor(env, request)
@@ -261,33 +213,6 @@ async function handleApi(request, env, url, ctx) {
 
   const auth = await requireAuth(env, request, method !== 'GET')
   if (!auth.session) return auth.response
-
-  if (path === '/api/telegram' && method === 'GET') {
-    return jsonResponse(200, await telegram.status())
-  }
-  if (path === '/api/telegram' && method === 'PUT') {
-    const data = await readJson(request)
-    return jsonResponse(200, await telegram.updateSettings(data, { origin: url.origin }))
-  }
-  if (path === '/api/telegram' && method === 'DELETE') {
-    return jsonResponse(200, await telegram.clear())
-  }
-  if (path === '/api/telegram/code' && method === 'POST') {
-    return jsonResponse(200, await telegram.regenerateCode())
-  }
-  if (path === '/api/telegram/test' && method === 'POST') {
-    const { chatId } = await readJson(request)
-    return jsonResponse(200, await telegram.sendTest(chatId))
-  }
-  if (path === '/api/telegram/send' && method === 'POST') {
-    const { kind, month, chatId } = await readJson(request)
-    return jsonResponse(200, await telegram.sendNow(kind, month, chatId))
-  }
-  if (path.startsWith('/api/telegram/chats/') && method === 'DELETE') {
-    const chatId = decodeURIComponent(path.slice('/api/telegram/chats/'.length))
-    if (!chatId) return jsonResponse(400, { error: 'Chat ID không hợp lệ.' })
-    return jsonResponse(200, await telegram.removeChat(chatId))
-  }
 
   if (path === '/api/data' && method === 'GET') {
     const settings = await one(env, "SELECT data FROM settings WHERE key='main'")
@@ -426,31 +351,27 @@ async function handleApi(request, env, url, ctx) {
 }
 
 export default {
-  async fetch(request, env, ctx) {
+  async fetch(request, env) {
     const url = new URL(request.url)
     try {
       if (!url.pathname.startsWith('/api/')) {
         if (!env.ASSETS) {
           return new Response('Không tìm thấy giao diện đã build.', { status: 404 })
         }
-        return env.ASSETS.fetch(request)
+        const asset = await env.ASSETS.fetch(request)
+        // SPA fallback cho các route client-side (ví dụ /dashboard).
+        if (asset.status === 404 && url.pathname !== '/index.html') {
+          return env.ASSETS.fetch(new URL('/index.html', url).toString())
+        }
+        return asset
       }
       await ensureInitialUser(env)
-      return await handleApi(request, env, url, ctx)
+      return await handleApi(request, env, url)
     } catch (error) {
       console.error(error)
       return jsonResponse(400, {
         error: error instanceof Error ? error.message : 'Lỗi máy chủ.',
       })
     }
-  },
-
-  async scheduled(event, env, ctx) {
-    const telegram = createTelegramBot({ env, log: (...args) => console.log(...args) })
-    ctx.waitUntil(
-      telegram
-        .runDailyReminder()
-        .catch((error) => console.error('Telegram cron:', error)),
-    )
   },
 }

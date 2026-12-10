@@ -29,27 +29,3 @@ export async function putTemplate(template: ShiftTemplate): Promise<void> { awai
 export async function deleteTemplate(id: string): Promise<void> { await request(`/api/templates/${encodeURIComponent(id)}`, { method: 'DELETE', body: '{}' }) }
 export async function replaceData(shifts: Shift[], settings: Settings, templates?: ShiftTemplate[] | null): Promise<void> { await request('/api/restore', { method: 'POST', body: JSON.stringify({ shifts, settings, templates }) }) }
 export async function downloadBackup(): Promise<Blob> { const response = await fetch('/api/backup', { credentials: 'same-origin' }); if (!response.ok) throw new Error('Không tạo được sao lưu'); return response.blob() }
-
-export interface TelegramChat { chatId: string; title: string; username: string; registeredAt: number }
-export interface TelegramStatus {
-  configured: boolean
-  tokenHint: string
-  enabled: boolean
-  notifyTime: string
-  botUsername: string
-  registrationCode: string
-  chats: TelegramChat[]
-  lastError: string
-  lastSentDate: string
-  running: boolean
-}
-export interface TelegramSendResult { sent: number; failed: number; errors: string[] }
-export type TelegramNotificationKind = 'today' | 'month' | 'payroll' | 'excel'
-
-export async function getTelegramStatus(): Promise<TelegramStatus> { return request<TelegramStatus>('/api/telegram') }
-export async function saveTelegramSettings(input: { botToken?: string; enabled: boolean; notifyTime: string }): Promise<TelegramStatus> { return request<TelegramStatus>('/api/telegram', { method: 'PUT', body: JSON.stringify(input) }) }
-export async function regenerateTelegramCode(): Promise<TelegramStatus> { return request<TelegramStatus>('/api/telegram/code', { method: 'POST', body: '{}' }) }
-export async function removeTelegramChat(chatId: string): Promise<TelegramStatus> { return request<TelegramStatus>(`/api/telegram/chats/${encodeURIComponent(chatId)}`, { method: 'DELETE', body: '{}' }) }
-export async function clearTelegram(): Promise<TelegramStatus> { return request<TelegramStatus>('/api/telegram', { method: 'DELETE' }) }
-export async function sendTelegramTest(chatId?: string): Promise<TelegramSendResult> { return request<TelegramSendResult>('/api/telegram/test', { method: 'POST', body: JSON.stringify({ chatId }) }) }
-export async function sendTelegramNow(kind: TelegramNotificationKind, month?: string, chatId?: string): Promise<TelegramSendResult> { return request<TelegramSendResult>('/api/telegram/send', { method: 'POST', body: JSON.stringify({ kind, month, chatId }) }) }

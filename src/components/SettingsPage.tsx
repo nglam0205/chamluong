@@ -1,23 +1,17 @@
 import {
   BgColorsOutlined,
-  BellOutlined,
   CloudDownloadOutlined,
   CloudUploadOutlined,
-  CopyOutlined,
   DeleteOutlined,
   DesktopOutlined,
-  DisconnectOutlined,
-  LinkOutlined,
   MoonOutlined,
   LockOutlined,
   LogoutOutlined,
   PlusOutlined,
   ReloadOutlined,
   SaveOutlined,
-  SendOutlined,
   SettingOutlined,
   SunOutlined,
-  SyncOutlined,
   WarningOutlined,
 } from '@ant-design/icons'
 import {
@@ -43,26 +37,12 @@ import {
   Upload,
 } from 'antd'
 import dayjs from 'dayjs'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useApp } from '../context/AppContext'
 import { useThemeMode, type ThemeMode } from '../context/ThemeContext'
 import { DEFAULT_SETTINGS, ROUNDING_OPTIONS, SHIFT_TYPES } from '../lib/calc'
 import { parseBackupText } from '../lib/backup'
-import { copyTextToClipboard } from '../lib/clipboard'
-import {
-  changePassword,
-  clearTelegram,
-  downloadBackup,
-  getTelegramStatus,
-  regenerateTelegramCode,
-  removeTelegramChat,
-  saveTelegramSettings,
-  sendTelegramNow,
-  sendTelegramTest,
-  type TelegramChat,
-  type TelegramNotificationKind,
-  type TelegramStatus,
-} from '../lib/db'
+import { changePassword, downloadBackup } from '../lib/db'
 import { useAuth } from '../context/AuthContext'
 import type { Settings } from '../types'
 import TemplateManager from './TemplateManager'
@@ -85,7 +65,6 @@ export default function SettingsPage() {
     settings,
     shifts,
     templates,
-    month,
     saveSettings,
     importData,
     clearAllShifts,
@@ -104,48 +83,6 @@ export default function SettingsPage() {
   const [deleteOpen, setDeleteOpen] = useState(false)
   const [confirmText, setConfirmText] = useState('')
   const [templatesOpen, setTemplatesOpen] = useState(false)
-
-  const [telegram, setTelegram] = useState<TelegramStatus | null>(null)
-  const [telegramLoading, setTelegramLoading] = useState(true)
-  const [telegramSaving, setTelegramSaving] = useState(false)
-  const [telegramSending, setTelegramSending] = useState<string | null>(null)
-  const [telegramToken, setTelegramToken] = useState('')
-  const [telegramTime, setTelegramTime] = useState('23:59')
-  const [telegramEnabled, setTelegramEnabled] = useState(true)
-
-  const loadTelegram = useCallback(
-    async (options: { quiet?: boolean; syncForm?: boolean } = {}) => {
-      try {
-        const next = await getTelegramStatus()
-        setTelegram(next)
-        if (options.syncForm) {
-          setTelegramTime(next.notifyTime)
-          setTelegramEnabled(next.enabled)
-        }
-      } catch (error) {
-        if (!options.quiet) {
-          message.error(
-            error instanceof Error ? error.message : 'Không tải được cài đặt Telegram',
-          )
-        }
-      } finally {
-        setTelegramLoading(false)
-      }
-    },
-    [message],
-  )
-
-  useEffect(() => {
-    void loadTelegram({ quiet: true, syncForm: true })
-  }, [loadTelegram])
-
-  useEffect(() => {
-    if (!telegram?.configured) return
-    const timer = window.setInterval(() => {
-      void loadTelegram({ quiet: true })
-    }, 6000)
-    return () => window.clearInterval(timer)
-  }, [loadTelegram, telegram?.configured])
 
   useEffect(() => {
     form.setFieldsValue(settings)
@@ -262,138 +199,6 @@ export default function SettingsPage() {
     } catch (error) {
       message.error(error instanceof Error ? error.message : 'Không xóa được dữ liệu')
     }
-  }
-
-  const handleTelegramSave = async () => {
-    const time = telegramTime.trim()
-    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) {
-      message.error('Giờ thông báo cần có dạng HH:mm, ví dụ 23:59')
-      return
-    }
-    setTelegramSaving(true)
-    try {
-      const next = await saveTelegramSettings({
-        botToken: telegramToken.trim() || undefined,
-        enabled: telegramEnabled,
-        notifyTime: time,
-      })
-      setTelegram(next)
-      setTelegramTime(next.notifyTime)
-      setTelegramEnabled(next.enabled)
-      setTelegramToken('')
-      message.success(
-        next.botUsername
-          ? `Đã kết nối bot @${next.botUsername}`
-          : 'Đã lưu cài đặt Telegram',
-      )
-    } catch (error) {
-      message.error(error instanceof Error ? error.message : 'Không lưu được cài đặt Telegram')
-    } finally {
-      setTelegramSaving(false)
-    }
-  }
-
-  const handleTelegramCopy = async () => {
-    if (!telegram) return
-    const copied = await copyTextToClipboard(`/start ${telegram.registrationCode}`)
-    if (copied) message.success('Đã sao chép lệnh đăng ký')
-    else message.error('Không sao chép được. Hãy chọn lệnh và sao chép thủ công.')
-  }
-
-  const handleTelegramRegenerate = () => {
-    modal.confirm({
-      title: 'Tạo mã đăng ký mới?',
-      content: 'Mã cũ sẽ không dùng được nữa. Các tài khoản đã đăng ký vẫn được giữ nguyên.',
-      okText: 'Tạo mã mới',
-      cancelText: 'Hủy',
-      onOk: async () => {
-        try {
-          const next = await regenerateTelegramCode()
-          setTelegram(next)
-          message.success('Đã tạo mã đăng ký mới')
-        } catch (error) {
-          message.error(error instanceof Error ? error.message : 'Không tạo được mã mới')
-        }
-      },
-    })
-  }
-
-  const handleTelegramRemoveChat = (chat: TelegramChat) => {
-    modal.confirm({
-      title: `Xóa ${chat.title}?`,
-      content: 'Tài khoản này sẽ không nhận thông báo chấm công nữa.',
-      okText: 'Xóa',
-      cancelText: 'Hủy',
-      okButtonProps: { danger: true },
-      onOk: async () => {
-        try {
-          const next = await removeTelegramChat(chat.chatId)
-          setTelegram(next)
-          message.success('Đã xóa tài khoản Telegram')
-        } catch (error) {
-          message.error(error instanceof Error ? error.message : 'Không xóa được tài khoản')
-        }
-      },
-    })
-  }
-
-  const notifyTelegramResult = (result: { sent: number; failed: number; errors: string[] }) => {
-    if (result.sent > 0) {
-      message.success(`Đã gửi tới ${result.sent} tài khoản Telegram`)
-    }
-    if (result.failed > 0) {
-      notification.warning({
-        message: `${result.failed} tài khoản không gửi được`,
-        description: result.errors.join('\n'),
-      })
-    }
-  }
-
-  const handleTelegramTest = async (chat?: TelegramChat) => {
-    setTelegramSending(chat ? `test-${chat.chatId}` : 'test')
-    try {
-      const result = await sendTelegramTest(chat?.chatId)
-      notifyTelegramResult(result)
-    } catch (error) {
-      message.error(error instanceof Error ? error.message : 'Không gửi được tin nhắn thử')
-    } finally {
-      setTelegramSending(null)
-    }
-  }
-
-  const handleTelegramSendNow = async (kind: TelegramNotificationKind) => {
-    setTelegramSending(kind)
-    try {
-      const result = await sendTelegramNow(kind, month)
-      notifyTelegramResult(result)
-    } catch (error) {
-      message.error(error instanceof Error ? error.message : 'Không gửi được thông báo')
-    } finally {
-      setTelegramSending(null)
-    }
-  }
-
-  const handleTelegramClear = () => {
-    modal.confirm({
-      title: 'Xóa kết nối Telegram?',
-      content:
-        'Bot token và toàn bộ tài khoản đã đăng ký sẽ bị xóa. Thông báo chấm công hằng ngày sẽ dừng.',
-      okText: 'Xóa kết nối',
-      cancelText: 'Hủy',
-      okButtonProps: { danger: true },
-      onOk: async () => {
-        try {
-          const next = await clearTelegram()
-          setTelegram(next)
-          setTelegramToken('')
-          setTelegramTime(next.notifyTime)
-          setTelegramEnabled(next.enabled)
-          message.success('Đã xóa kết nối Telegram')
-        } catch (error) {
-          message.error(error instanceof Error ? error.message : 'Không xóa được kết nối')
-        }
-      },
-    })
   }
 
   return (
@@ -578,255 +383,6 @@ export default function SettingsPage() {
           />
         </Card>
       </Form>
-
-      <Card
-        title={
-          <Space>
-            <SendOutlined />
-            Bot Telegram
-          </Space>
-        }
-        extra={
-          <Tag
-            bordered={false}
-            color={
-              telegram?.configured
-                ? telegram.enabled
-                  ? 'green'
-                  : 'orange'
-                : 'default'
-            }
-          >
-            {telegram?.configured
-              ? telegram.enabled
-                ? 'Đang nhận thông báo'
-                : 'Đã tắt thông báo'
-              : 'Chưa kết nối'}
-          </Tag>
-        }
-        style={{ marginTop: 16 }}
-      >
-        {telegramLoading ? (
-          <Text type="secondary">Đang tải cài đặt Telegram…</Text>
-        ) : (
-          <Space direction="vertical" size={14} style={{ width: '100%' }}>
-            <Paragraph type="secondary" style={{ margin: 0 }}>
-              Nhận bảng công và bảng lương qua Telegram. Bot gửi thông báo chấm công
-              tự động vào cuối ngày và hỗ trợ các lệnh tra cứu trong chat.
-            </Paragraph>
-
-            <Row gutter={[12, 12]}>
-              <Col xs={24} md={12}>
-                <Text strong>Bot token</Text>
-                <Input.Password
-                  value={telegramToken}
-                  onChange={(event) => setTelegramToken(event.target.value)}
-                  placeholder={
-                    telegram?.configured
-                      ? `Đã lưu ${telegram.tokenHint} — nhập token mới để thay`
-                      : 'VD: 123456789:AA...'
-                  }
-                  autoComplete="off"
-                  style={{ marginTop: 6 }}
-                />
-                <Text type="secondary" className="settings-hint">
-                  Tạo bot với <Text strong>@BotFather</Text> trong Telegram rồi dán token
-                  vào đây. Token chỉ được lưu trên máy chủ.
-                </Text>
-              </Col>
-              <Col xs={12} md={6}>
-                <Text strong>Giờ thông báo</Text>
-                <Input
-                  value={telegramTime}
-                  onChange={(event) => setTelegramTime(event.target.value)}
-                  placeholder="23:59"
-                  maxLength={5}
-                  style={{ marginTop: 6 }}
-                />
-                <Text type="secondary" className="settings-hint">
-                  HH:mm theo giờ máy chủ.
-                </Text>
-              </Col>
-              <Col xs={12} md={6}>
-                <Text strong>Thông báo hằng ngày</Text>
-                <div style={{ marginTop: 6 }}>
-                  <Switch
-                    checked={telegramEnabled}
-                    onChange={setTelegramEnabled}
-                    checkedChildren="Bật"
-                    unCheckedChildren="Tắt"
-                  />
-                </div>
-                <Text type="secondary" className="settings-hint">
-                  Tắt vẫn dùng được lệnh trong chat.
-                </Text>
-              </Col>
-            </Row>
-
-            <Space wrap>
-              <Button
-                type="primary"
-                icon={<SaveOutlined />}
-                loading={telegramSaving}
-                onClick={() => void handleTelegramSave()}
-              >
-                Lưu &amp; kết nối
-              </Button>
-              <Button
-                icon={<SyncOutlined />}
-                onClick={() => void loadTelegram({ quiet: false, syncForm: true })}
-              >
-                Làm mới
-              </Button>
-              {telegram?.configured && (
-                <Button danger icon={<DisconnectOutlined />} onClick={handleTelegramClear}>
-                  Xóa kết nối
-                </Button>
-              )}
-            </Space>
-
-            {telegram?.lastError && (
-              <Alert
-                type="warning"
-                showIcon
-                message="Bot đang gặp lỗi"
-                description={telegram.lastError}
-              />
-            )}
-
-            {telegram?.configured && telegram.botUsername && (
-              <>
-                <Divider style={{ margin: '4px 0' }} />
-                <Alert
-                  type="success"
-                  showIcon
-                  message={`Bot @${telegram.botUsername} đã sẵn sàng`}
-                  description={
-                    <Space direction="vertical" size={8} style={{ width: '100%' }}>
-                      <Text>
-                        1. Mở Telegram và nhắn cho bot{' '}
-                        <Text strong>@{telegram.botUsername}</Text>.
-                      </Text>
-                      <Text>2. Gửi lệnh đăng ký (có thể sao chép):</Text>
-                      <Space wrap>
-                        <Text code>/start {telegram.registrationCode}</Text>
-                        <Button
-                          size="small"
-                          icon={<CopyOutlined />}
-                          onClick={() => void handleTelegramCopy()}
-                        >
-                          Sao chép lệnh
-                        </Button>
-                        <Button
-                          size="small"
-                          type="link"
-                          icon={<LinkOutlined />}
-                          href={`https://t.me/${telegram.botUsername}`}
-                          target="_blank"
-                          rel="noreferrer"
-                        >
-                          Mở Telegram
-                        </Button>
-                      </Space>
-                      <Text type="secondary" className="settings-hint">
-                        Mã đăng ký giúp tránh người lạ nhận dữ liệu chấm công. Tạo mã mới
-                        nếu mã cũ bị lộ.
-                      </Text>
-                      <Button
-                        size="small"
-                        icon={<ReloadOutlined />}
-                        onClick={handleTelegramRegenerate}
-                      >
-                        Tạo mã đăng ký mới
-                      </Button>
-                    </Space>
-                  }
-                />
-              </>
-            )}
-
-            {telegram?.configured && (
-              <>
-                <div>
-                  <Space
-                    style={{ width: '100%', justifyContent: 'space-between' }}
-                    wrap
-                  >
-                    <Text strong>Các tài khoản đã đăng ký</Text>
-                    <Text type="secondary">{telegram.chats.length} tài khoản</Text>
-                  </Space>
-                  <List
-                    size="small"
-                    dataSource={telegram.chats}
-                    locale={{
-                      emptyText:
-                        'Chưa có tài khoản nào. Làm theo hướng dẫn ở trên để đăng ký.',
-                    }}
-                    renderItem={(chat) => (
-                      <List.Item
-                        actions={[
-                          <Button
-                            key="test"
-                            size="small"
-                            loading={telegramSending === `test-${chat.chatId}`}
-                            onClick={() => void handleTelegramTest(chat)}
-                          >
-                            Gửi thử
-                          </Button>,
-                          <Button
-                            key="remove"
-                            size="small"
-                            danger
-                            type="text"
-                            icon={<DeleteOutlined />}
-                            onClick={() => handleTelegramRemoveChat(chat)}
-                          />,
-                        ]}
-                      >
-                        <List.Item.Meta
-                          title={chat.title}
-                          description={[
-                            chat.username ? `@${chat.username}` : 'Telegram',
-                            dayjs(chat.registeredAt).format('DD/MM/YYYY HH:mm'),
-                          ].join(' · ')}
-                        />
-                      </List.Item>
-                    )}
-                  />
-                </div>
-
-                <Space wrap>
-                  <Button
-                    icon={<BellOutlined />}
-                    loading={telegramSending === 'test'}
-                    onClick={() => void handleTelegramTest()}
-                  >
-                    Gửi thử tất cả
-                  </Button>
-                  <Button
-                    loading={telegramSending === 'today'}
-                    onClick={() => void handleTelegramSendNow('today')}
-                  >
-                    Gửi bảng công hôm nay
-                  </Button>
-                  <Button
-                    loading={telegramSending === 'month'}
-                    onClick={() => void handleTelegramSendNow('month')}
-                  >
-                    Gửi bảng công tháng
-                  </Button>
-                  <Button
-                    loading={telegramSending === 'payroll'}
-                    onClick={() => void handleTelegramSendNow('payroll')}
-                  >
-                    Gửi bảng lương
-                  </Button>
-                </Space>
-              </>
-            )}
-          </Space>
-        )}
-      </Card>
 
       <Card
         title={

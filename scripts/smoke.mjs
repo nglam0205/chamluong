@@ -291,19 +291,9 @@ async function main() {
   )
   step('PUT /api/auth/password (đổi và khôi phục)')
 
-  // 8. Telegram status (không gửi tin thật)
-  const telegram = ok(await request('/api/telegram'), 'GET /api/telegram')
-  assert.equal(typeof telegram.configured, 'boolean')
-  assert.equal(typeof telegram.notifyTime, 'string')
-  assert.ok(Array.isArray(telegram.chats))
-  step('GET /api/telegram trả đúng shape')
-
-  const badWebhook = await request('/api/telegram/webhook/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', {
-    method: 'POST',
-    body: { update_id: 1 },
-  })
-  assert.equal(badWebhook.status, 403, 'Webhook sai secret phải bị từ chối')
-  step('POST /api/telegram/webhook từ chối secret sai')
+  const telegramGone = await request('/api/telegram')
+  assert.equal(telegramGone.status, 404, 'Telegram API phải đã bị xoá')
+  step('GET /api/telegram trả 404 (đã xoá)')
 
   // 9. Logout
   await logout()

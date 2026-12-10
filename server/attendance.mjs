@@ -1,5 +1,5 @@
 /**
- * Các hàm tính công / xuất báo cáo dùng chung cho bot Telegram.
+ * Các hàm tính công / xuất báo cáo dùng chung.
  * File này không phụ thuộc trình duyệt hay SQLite để có thể kiểm thử độc lập.
  */
 
