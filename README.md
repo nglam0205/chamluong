@@ -1,62 +1,179 @@
-# Chấm công
+# Chấm công & Lương — Cloudflare Workers + D1
 
-Ứng dụng chạy độc lập bằng một tiến trình Node.js. Không cần web server riêng.
+Ứng dụng chấm công / tính lương chạy trên Cloudflare Workers, dữ liệu lưu trong
+Cloudflare D1 (SQLite serverless). Giao diện React được build tĩnh và phục vụ qua
+Workers Assets.
+
+## Yêu cầu
+
+- Node.js >= 20 (khuyến nghị 22)
+- Tài khoản Cloudflare + `wrangler` (đã có trong devDependencies)
+- Đã đăng nhập wrangler: `npx wrangler login`
+
+## Cấu trúc
+
+| Đường dẫn | Mô tả |
+| --- | --- |
+| `src/worker.js` | Entrypoint Worker: toàn bộ API `/api/*`, phục vụ assets, cron |
+| `server/attendance.mjs` | Hàm tính công / xuất báo cáo dùng chung |
+| `server/telegram.mjs` | Bot Telegram (D1 async + webhook + cron) |
+| `migrations/*.sql` | Schema & seed D1 |
+| `src/` | Giao diện React (Vite) |
+| `dist/` | Kết quả build giao diện, được cấu hình làm `[assets].directory` |
+| `scripts/smoke.mjs` | Smoke test end-to-end bằng `fetch` |
+
+> Lưu ý: bản Node.js cũ (`server/index.mjs`, `node:http`, `node:sqlite`, ghi file
+> backup xuống đĩa) đã được thay thế hoàn toàn bởi Worker + D1.
+
+## Cài đặt lần đầu
 
 ```bash
 npm install
-npm run build
-node dist/index.js
+npm run db:create
 ```
 
-Mở `http://localhost:3000` trong trình duyệt. Dữ liệu SQLite được tạo tại
-`data/chamluong.sqlite`; các bản sao lưu JSON do API tạo được giữ tại
-`data/backups/`.
+Lệnh `db:create` in ra `database_id`. Mở `wrangler.toml`, thay
+`REPLACE_WITH_ID_AFTER_CREATE` bằng ID đó:
 
-Lần chạy đầu tạo tài khoản cục bộ `admin` với mật khẩu `chamluong`. Để đặt
-thông tin khác ngay từ đầu, truyền biến môi trường trước lần chạy đầu:
+```toml
+[[d1_databases]]
+binding = "DB"
+database_name = "chamluong-db"
+database_id = "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
+```
+
+Sau đó apply migration lên D1 remote:
 
 ```bash
-CHAMLUONG_USERNAME=ten_cua_ban CHAMLUONG_PASSWORD=mat_khau_cua_ban node dist/index.js
+npm run db:migrate:remote
 ```
 
-Tùy chọn `PORT` đổi cổng (mặc định `3000`) và `CHAMLUONG_DATA_DIR` đổi nơi lưu dữ liệu.
+## Secrets
 
-Khi đăng nhập, chọn **Nhớ đăng nhập trên thiết bị này** để giữ phiên trong tối đa 10 năm.
-Mật khẩu và đăng xuất nằm trong mục **Tài khoản & bảo mật** của trang Cài đặt.
-
-## Bot Telegram
-
-Ứng dụng có bot Telegram để nhận thông báo chấm công và tra cứu bảng công,
-bảng lương ngay trong chat.
-
-1. Mở Telegram, nhắn **@BotFather**, gửi `/newbot` và làm theo hướng dẫn để lấy
-   **bot token**.
-2. Trong ứng dụng, mở **Cài đặt → Bot Telegram**, dán token và bấm
-   **Lưu & kết nối**.
-3. Mở bot vừa tạo, gửi lệnh `/start MÃ_ĐĂNG_KÝ` (mã hiển thị trong ứng dụng).
-   Mỗi tài khoản chỉ cần đăng ký một lần.
-
-Bot tự gửi bảng công vào **23:59** hằng ngày (đổi được trong Cài đặt). Giờ này
-tính theo múi giờ của máy chủ; đặt biến `TZ=Asia/Ho_Chi_Minh` nếu cần.
-
-Các lệnh hỗ trợ trong chat:
-
-| Lệnh | Chức năng |
-| --- | --- |
-| `/start <mã>` | Đăng ký nhận thông báo |
-| `/homnay` | Bảng công hôm nay |
-| `/thang [MM/YYYY]` | Bảng công tháng, giống chức năng xuất text |
-| `/luong [MM/YYYY]` | Tóm tắt lương + file CSV chi tiết |
-| `/excel [MM/YYYY]` | Xuất bảng lương Excel |
-| `/huy` | Hủy đăng ký |
-| `/help` | Xem trợ giúp |
-
-Có thể cấu hình bot từ biến môi trường ở lần chạy đầu:
+Không đưa token/mật khẩu vào `wrangler.toml`. Dùng `wrangler secret put`:
 
 ```bash
-CHAMLUONG_TELEGRAM_TOKEN=123456:ABC... CHAMLUONG_TELEGRAM_TIME=23:59 node dist/index.js
+npx wrangler secret put CHAMLUONG_USERNAME
+npx wrangler secret put CHAMLUONG_PASSWORD
+npx wrangler secret put CHAMLUONG_TELEGRAM_TOKEN      # tuỳ chọn
+npx wrangler secret put CHAMLUONG_TELEGRAM_TIME       # tuỳ chọn, mặc định 23:59
 ```
 
-Token được lưu trong SQLite trên máy chủ và không gửi lại cho trình duyệt.
-Mã đăng ký giúp người lạ không thể đăng ký nhận dữ liệu chấm công của bạn.
+- `CHAMLUONG_USERNAME` / `CHAMLUONG_PASSWORD`: tài khoản admin được tạo lazy ở
+  request đầu tiên **nếu bảng `users` đang rỗng**. Nếu không set, mặc định là
+  `admin` / `chamluong`.
+- `CHAMLUONG_TELEGRAM_TOKEN`: token bot; nếu có, được seed vào bảng `settings`
+  khi row telegram chưa có token.
+- `CHAMLUONG_TELEGRAM_TIME`: giờ gửi thông báo dạng `HH:mm` theo giờ Việt Nam.
 
+> ⚠️ **Bắt buộc:** ngay sau lần deploy đầu, đăng nhập và đổi mật khẩu admin mặc
+> định tại **Cài đặt → Tài khoản & bảo mật**. Không để mật khẩu `chamluong` trên
+> production.
+
+## Chạy local
+
+```bash
+npm run build            # build giao diện vào dist/
+npm run db:migrate:local # apply migrations vào D1 local (.wrangler/state)
+npm run dev:worker       # wrangler dev, mặc định http://localhost:8787
+```
+
+Tuỳ chọn: sao chép `.dev.vars.example` thành `.dev.vars` để đặt biến môi trường
+local (file này đã nằm trong `.gitignore`).
+
+### Smoke test
+
+Mở terminal khác khi `npm run dev:worker` đang chạy:
+
+```bash
+npm run smoke
+```
+
+Script tự động: login → lấy CSRF → CRUD shift → batch → template → settings →
+backup → restore → đổi mật khẩu (rồi khôi phục) → logout. Có thể chạy lặp lại
+nhiều lần; dữ liệu được khôi phục từ backup ở cuối mỗi lần.
+
+Đổi địa chỉ / tài khoản test:
+
+```bash
+SMOKE_BASE_URL=http://127.0.0.1:8787 SMOKE_USERNAME=admin SMOKE_PASSWORD=... npm run smoke
+```
+
+## Deploy
+
+```bash
+npm run db:migrate:remote
+npm run deploy
+```
+
+`npm run deploy` tự chạy `npm run build` trước khi `wrangler deploy`.
+
+Sau deploy, mở URL Workers, đăng nhập, đổi mật khẩu admin ngay.
+
+## API
+
+Toàn bộ endpoint và hình dạng JSON giữ nguyên như bản Node.js cũ:
+
+| Method | Endpoint | Ghi chú |
+| --- | --- | --- |
+| GET | `/api/auth/status` | Trả `authenticated`, `username`, `csrfToken` |
+| POST | `/api/auth/login` | Set cookie `chamluong_session` |
+| PUT | `/api/auth/password` | Cần đăng nhập + CSRF |
+| POST | `/api/auth/logout` | Cần đăng nhập + CSRF |
+| GET | `/api/data` | shifts + templates + settings |
+| POST | `/api/shifts` | Tạo/cập nhật shift (upsert) |
+| DELETE | `/api/shifts/:id` | Xoá shift |
+| POST | `/api/shifts/batch` | Batch bằng `env.DB.batch()` (atomic) |
+| DELETE | `/api/shifts` | Xoá toàn bộ shift |
+| POST | `/api/templates` | Tạo/cập nhật mẫu ca |
+| DELETE | `/api/templates/:id` | Xoá mẫu ca |
+| PUT | `/api/settings` | Lưu settings `main` |
+| GET | `/api/backup` | Trả JSON backup (không ghi đĩa) |
+| POST | `/api/restore` | Restore bằng `env.DB.batch()` (atomic) |
+| GET/PUT/DELETE | `/api/telegram` | Trạng thái / cấu hình / xoá bot |
+| POST | `/api/telegram/code` | Tạo lại mã đăng ký |
+| POST | `/api/telegram/test` | Gửi tin thử |
+| POST | `/api/telegram/send` | Gửi báo cáo ngay |
+| DELETE | `/api/telegram/chats/:id` | Xoá chat đã đăng ký |
+| POST | `/api/telegram/webhook/<secret>` | Telegram webhook (không cần cookie) |
+
+## Telegram
+
+Workers không chạy được tiến trình long-polling. Bot được chuyển sang:
+
+1. **Webhook** tại `/api/telegram/webhook/<secret>` để nhận lệnh `/start`,
+   `/homnay`, `/thang`, `/luong`, `/excel`, `/huy`, `/help`.
+2. **Cron Trigger** `59 16 * * *` (16:59 UTC = 23:59 giờ Việt Nam) để gửi báo
+   cáo cuối ngày.
+
+Sau khi deploy, vào **Cài đặt → Bot Telegram → Lưu & kết nối** một lần để
+Worker gọi `setWebhook` với origin công khai của ứng dụng. Khi chạy local
+(`localhost`), việc đăng ký webhook được bỏ qua vì Telegram không truy cập được
+máy local.
+
+Giờ thông báo được xử lý theo múi giờ `Asia/Ho_Chi_Minh` (UTC+7), không phụ
+thuộc múi giờ của máy chủ.
+
+> Cron đang cố định `59 16 * * *` (23:59 VN). Nếu đổi `notifyTime` trong Cài đặt
+> sang giờ khác, hãy sửa `[triggers].crons` trong `wrangler.toml` cho khớp
+> (ví dụ 22:30 VN → `30 15 * * *`) rồi deploy lại. Hàm gửi vẫn kiểm tra cửa sổ
+> 15 phút và chống gửi lặp trong ngày.
+
+## Backup & restore
+
+- `GET /api/backup` chỉ trả JSON; **không còn ghi file** xuống `data/backups/`.
+  Giao diện dùng `fetch` + `Blob` để tải file về máy người dùng.
+- `POST /api/restore` thay thế toàn bộ shifts/templates/settings bằng dữ liệu
+  backup; chạy trong một batch atomic của D1.
+- Không có R2 trong bản này. Nếu cần lưu backup trên cloud, có thể bổ sung
+  binding R2 và upload file trong endpoint `/api/backup` sau khi được xác nhận.
+
+## Ghi chú kỹ thuật
+
+- Không dùng `node:http`, `node:sqlite`, `node:fs`, `node:url` trong Worker.
+- `node:crypto` (`scryptSync`, `timingSafeEqual`, `randomBytes`) chạy được nhờ
+  `nodejs_compat`.
+- Không có top-level I/O; user admin được tạo lazy trong `ensureInitialUser`.
+- D1 không hỗ trợ `BEGIN/COMMIT` qua API chuẩn; các thao tác nhiều bước dùng
+  `env.DB.batch()`.
+- Schema D1 nằm trong `migrations/`, không còn `db.exec` inline.
