@@ -158,6 +158,12 @@ Worker gọi `setWebhook` với origin công khai của ứng dụng. Khi chạy
 (`localhost`), việc đăng ký webhook được bỏ qua vì Telegram không truy cập được
 máy local.
 
+Wrangler không tự chạy cron khi dev local. Muốn test handler `scheduled`:
+
+```bash
+curl http://127.0.0.1:8787/cdn-cgi/local/scheduled
+```
+
 Giờ thông báo được xử lý theo múi giờ `Asia/Ho_Chi_Minh` (UTC+7), không phụ
 thuộc múi giờ của máy chủ.
 
