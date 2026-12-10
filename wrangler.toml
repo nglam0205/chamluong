@@ -5,8 +5,8 @@ compatibility_flags = ["nodejs_compat"]
 
 [[d1_databases]]
 binding = "DB"
-database_name = "chamluong-db"
-database_id = "REPLACE_WITH_ID_AFTER_CREATE"
+database_name = "chamluong"
+database_id = "594bbb86-4d1b-44d7-a9ff-22fc98642623"
 migrations_dir = "migrations"
 
 [assets]
