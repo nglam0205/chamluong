@@ -66,6 +66,13 @@ npx wrangler secret put CHAMLUONG_TELEGRAM_TIME       # tuỳ chọn, mặc đ�
   khi row telegram chưa có token.
 - `CHAMLUONG_TELEGRAM_TIME`: giờ gửi thông báo dạng `HH:mm` theo giờ Việt Nam.
 
+Thứ tự khuyến nghị cho lần đầu: tạo D1 → apply migration remote → `npm run deploy`
+để tạo Worker → `wrangler secret put ...` → mở ứng dụng. Nếu Worker chưa tồn tại,
+`wrangler secret put` có thể báo lỗi; khi đó deploy trước rồi set secret và deploy
+lại. Lưu ý: secret chỉ dùng để tạo user **khi bảng `users` còn rỗng**; nếu admin
+đã được tạo với mật khẩu mặc định, hãy đổi mật khẩu trong giao diện (secret
+`CHAMLUONG_PASSWORD` không ghi đè user đã tồn tại).
+
 > ⚠️ **Bắt buộc:** ngay sau lần deploy đầu, đăng nhập và đổi mật khẩu admin mặc
 > định tại **Cài đặt → Tài khoản & bảo mật**. Không để mật khẩu `chamluong` trên
 > production.
