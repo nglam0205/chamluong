@@ -1,0 +1,6 @@
+# Sao chép file này thành .dev.vars để dùng khi `wrangler dev`.
+# Không commit .dev.vars.
+CHAMLUONG_USERNAME=admin
+CHAMLUONG_PASSWORD=chamluong
+# CHAMLUONG_TELEGRAM_TOKEN=123456:ABC...
+# CHAMLUONG_TELEGRAM_TIME=23:59
