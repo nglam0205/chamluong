@@ -12,9 +12,9 @@
     "dev:worker": "wrangler dev",
     "predeploy": "npm run build",
     "deploy": "wrangler deploy",
-    "db:create": "wrangler d1 create chamluong-db",
-    "db:migrate:local": "wrangler d1 migrations apply chamluong-db --local",
-    "db:migrate:remote": "wrangler d1 migrations apply chamluong-db --remote",
+    "db:create": "wrangler d1 create chamluong",
+    "db:migrate:local": "wrangler d1 migrations apply chamluong --local",
+    "db:migrate:remote": "wrangler d1 migrations apply chamluong --remote",
     "smoke": "node scripts/smoke.mjs"
   },
   "dependencies": {

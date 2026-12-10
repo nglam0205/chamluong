@@ -38,7 +38,7 @@ Lệnh `db:create` in ra `database_id`. Mở `wrangler.toml`, thay
 ```toml
 [[d1_databases]]
 binding = "DB"
-database_name = "chamluong-db"
+database_name = "chamluong"
 database_id = "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
 ```
 
