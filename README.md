@@ -14,9 +14,8 @@ Workers Assets.
 
 | Đường dẫn | Mô tả |
 | --- | --- |
-| `src/worker.js` | Entrypoint Worker: toàn bộ API `/api/*`, phục vụ assets, cron |
+| `src/worker.js` | Entrypoint Worker: toàn bộ API `/api/*`, phục vụ assets |
 | `server/attendance.mjs` | Hàm tính công / xuất báo cáo dùng chung |
-| `server/telegram.mjs` | Bot Telegram (D1 async + webhook + cron) |
 | `migrations/*.sql` | Schema & seed D1 |
 | `src/` | Giao diện React (Vite) |
 | `dist/` | Kết quả build giao diện, được cấu hình làm `[assets].directory` |
@@ -55,16 +54,11 @@ Không đưa token/mật khẩu vào `wrangler.toml`. Dùng `wrangler secret put
 ```bash
 npx wrangler secret put CHAMLUONG_USERNAME
 npx wrangler secret put CHAMLUONG_PASSWORD
-npx wrangler secret put CHAMLUONG_TELEGRAM_TOKEN      # tuỳ chọn
-npx wrangler secret put CHAMLUONG_TELEGRAM_TIME       # tuỳ chọn, mặc định 23:59
 ```
 
 - `CHAMLUONG_USERNAME` / `CHAMLUONG_PASSWORD`: tài khoản admin được tạo lazy ở
   request đầu tiên **nếu bảng `users` đang rỗng**. Nếu không set, mặc định là
   `admin` / `chamluong`.
-- `CHAMLUONG_TELEGRAM_TOKEN`: token bot; nếu có, được seed vào bảng `settings`
-  khi row telegram chưa có token.
-- `CHAMLUONG_TELEGRAM_TIME`: giờ gửi thông báo dạng `HH:mm` theo giờ Việt Nam.
 
 Thứ tự khuyến nghị cho lần đầu: tạo D1 → apply migration remote → `npm run deploy`
 để tạo Worker → `wrangler secret put ...` → mở ứng dụng. Nếu Worker chưa tồn tại,
@@ -137,40 +131,6 @@ Toàn bộ endpoint và hình dạng JSON giữ nguyên như bản Node.js cũ:
 | PUT | `/api/settings` | Lưu settings `main` |
 | GET | `/api/backup` | Trả JSON backup (không ghi đĩa) |
 | POST | `/api/restore` | Restore bằng `env.DB.batch()` (atomic) |
-| GET/PUT/DELETE | `/api/telegram` | Trạng thái / cấu hình / xoá bot |
-| POST | `/api/telegram/code` | Tạo lại mã đăng ký |
-| POST | `/api/telegram/test` | Gửi tin thử |
-| POST | `/api/telegram/send` | Gửi báo cáo ngay |
-| DELETE | `/api/telegram/chats/:id` | Xoá chat đã đăng ký |
-| POST | `/api/telegram/webhook/<secret>` | Telegram webhook (không cần cookie) |
-
-## Telegram
-
-Workers không chạy được tiến trình long-polling. Bot được chuyển sang:
-
-1. **Webhook** tại `/api/telegram/webhook/<secret>` để nhận lệnh `/start`,
-   `/homnay`, `/thang`, `/luong`, `/excel`, `/huy`, `/help`.
-2. **Cron Trigger** `59 16 * * *` (16:59 UTC = 23:59 giờ Việt Nam) để gửi báo
-   cáo cuối ngày.
-
-Sau khi deploy, vào **Cài đặt → Bot Telegram → Lưu & kết nối** một lần để
-Worker gọi `setWebhook` với origin công khai của ứng dụng. Khi chạy local
-(`localhost`), việc đăng ký webhook được bỏ qua vì Telegram không truy cập được
-máy local.
-
-Wrangler không tự chạy cron khi dev local. Muốn test handler `scheduled`:
-
-```bash
-curl http://127.0.0.1:8787/cdn-cgi/local/scheduled
-```
-
-Giờ thông báo được xử lý theo múi giờ `Asia/Ho_Chi_Minh` (UTC+7), không phụ
-thuộc múi giờ của máy chủ.
-
-> Cron đang cố định `59 16 * * *` (23:59 VN). Nếu đổi `notifyTime` trong Cài đặt
-> sang giờ khác, hãy sửa `[triggers].crons` trong `wrangler.toml` cho khớp
-> (ví dụ 22:30 VN → `30 15 * * *`) rồi deploy lại. Hàm gửi vẫn kiểm tra cửa sổ
-> 15 phút và chống gửi lặp trong ngày.
 
 ## Backup & restore
 
