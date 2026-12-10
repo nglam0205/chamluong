@@ -16,6 +16,36 @@ const SHIFT = {
   updatedAt: 0,
 }
 
+/** Adapter tối thiểu mô phỏng D1 trên DatabaseSync để test bot. */
+function createD1(db) {
+  return {
+    prepare(sql) {
+      let params = []
+      const statement = {
+        bind(...values) {
+          params = values
+          return statement
+        },
+        async first() {
+          return db.prepare(sql).get(...params) ?? null
+        },
+        async all() {
+          return { results: db.prepare(sql).all(...params), success: true }
+        },
+        async run() {
+          return { success: true, meta: db.prepare(sql).run(...params) }
+        },
+      }
+      return statement
+    },
+    async batch(statements) {
+      const results = []
+      for (const statement of statements) results.push(await statement.run())
+      return results
+    },
+  }
+}
+
 function createDb() {
   const db = new DatabaseSync(':memory:')
   db.exec(`
@@ -89,7 +119,10 @@ describe('telegram bot commands', () => {
         }
       }),
     )
-    bot = createTelegramBot({ db, log: () => {} })
+    // 16:59:30 UTC = 23:59:30 giờ Việt Nam ngày 07/12/2026.
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-12-07T16:59:30Z'))
+    bot = createTelegramBot({ env: { DB: createD1(db) }, log: () => {} })
   })
 
   afterEach(() => {
@@ -100,14 +133,15 @@ describe('telegram bot commands', () => {
 
   it('từ chối mã đăng ký sai', async () => {
     await bot.handleUpdate(messageUpdate('/start SAI123'))
-    expect(bot.status().chats).toHaveLength(0)
+    expect((await bot.status()).chats).toHaveLength(0)
     expect(sent.at(-1).text).toContain('Mã đăng ký không đúng')
   })
 
   it('đăng ký thành công bằng mã', async () => {
     await bot.handleUpdate(messageUpdate('/start abc123'))
-    expect(bot.status().chats).toHaveLength(1)
-    expect(bot.status().chats[0].title).toBe('An')
+    const status = await bot.status()
+    expect(status.chats).toHaveLength(1)
+    expect(status.chats[0].title).toBe('An')
     expect(sent.at(-1).text).toContain('Đã đăng ký')
   })
 
@@ -137,7 +171,7 @@ describe('telegram bot commands', () => {
   it('hủy đăng ký', async () => {
     await bot.handleUpdate(messageUpdate('/start ABC123'))
     await bot.handleUpdate(messageUpdate('/huy'))
-    expect(bot.status().chats).toHaveLength(0)
+    expect((await bot.status()).chats).toHaveLength(0)
     expect(sent.at(-1).text).toContain('Đã hủy đăng ký')
   })
 
@@ -150,9 +184,6 @@ describe('telegram bot commands', () => {
     db.prepare(
       'INSERT INTO telegram_chats(chat_id,title,username,registered_at) VALUES(?,?,?,?)',
     ).run(String(CHAT.id), 'An', 'an', Date.now())
-
-    vi.useFakeTimers()
-    vi.setSystemTime(new Date(2026, 11, 7, 23, 59, 30))
 
     await bot.maybeSendDaily()
     expect(sent.at(-1).text).toContain('Chấm công ngày 07/12/2026')
@@ -168,8 +199,8 @@ describe('telegram bot commands', () => {
       'INSERT INTO telegram_chats(chat_id,title,username,registered_at) VALUES(?,?,?,?)',
     ).run(String(CHAT.id), 'An', 'an', Date.now())
 
-    vi.useFakeTimers()
-    vi.setSystemTime(new Date(2026, 11, 7, 23, 58, 0))
+    // 16:58 UTC = 23:58 giờ Việt Nam.
+    vi.setSystemTime(new Date('2026-12-07T16:58:00Z'))
     await bot.maybeSendDaily()
     expect(sent).toHaveLength(0)
 
@@ -178,7 +209,7 @@ describe('telegram bot commands', () => {
     config.enabled = false
     db.prepare("UPDATE settings SET data=? WHERE key='telegram'").run(JSON.stringify(config))
 
-    vi.setSystemTime(new Date(2026, 11, 7, 23, 59, 10))
+    vi.setSystemTime(new Date('2026-12-07T16:59:10Z'))
     await bot.maybeSendDaily()
     expect(sent).toHaveLength(0)
   })

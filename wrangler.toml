@@ -1,0 +1,22 @@
+name = "chamluong-app"
+main = "src/worker.js"
+compatibility_date = "2026-05-01"
+compatibility_flags = ["nodejs_compat"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "chamluong-db"
+database_id = "REPLACE_WITH_ID_AFTER_CREATE"
+migrations_dir = "migrations"
+
+[assets]
+directory = "./dist"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+run_worker_first = true
+
+[triggers]
+crons = ["59 16 * * *"]   # 23:59 giờ VN (UTC+7) → 16:59 UTC
+
+[observability]
+enabled = true

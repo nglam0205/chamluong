@@ -1,3 +1,4 @@
+import { randomBytes, timingSafeEqual } from 'node:crypto'
 import {
   DEFAULT_SETTINGS,
   buildAttendanceText,
@@ -12,12 +13,14 @@ import {
 
 const CONFIG_KEY = 'telegram'
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
+const VN_OFFSET_MS = 7 * 60 * 60 * 1000
 const DEFAULT_CONFIG = {
   botToken: '',
   botUsername: '',
   enabled: true,
   notifyTime: '23:59',
   registrationCode: '',
+  webhookSecret: '',
   lastUpdateId: 0,
   lastSentDate: '',
 }
@@ -37,7 +40,6 @@ const HELP_TEXT = [
   'Thông báo tự động lúc 23:59 hằng ngày.',
 ].join('\n')
 
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 const pad2 = (value) => String(value).padStart(2, '0')
 
 function makeCode() {
@@ -48,12 +50,40 @@ function makeCode() {
   return code
 }
 
+/** Workers chạy UTC, ứng dụng hiển thị theo giờ Việt Nam (UTC+7, không DST). */
+function vnDate(date = new Date()) {
+  return new Date(date.getTime() + VN_OFFSET_MS)
+}
+
 function localDateKey(date) {
-  return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`
+  const value = vnDate(date)
+  return `${value.getUTCFullYear()}-${pad2(value.getUTCMonth() + 1)}-${pad2(value.getUTCDate())}`
 }
 
 function localMonthKey(date) {
   return localDateKey(date).slice(0, 7)
+}
+
+function vnClock(date = new Date()) {
+  const value = vnDate(date)
+  return {
+    dateKey: `${value.getUTCFullYear()}-${pad2(value.getUTCMonth() + 1)}-${pad2(value.getUTCDate())}`,
+    hour: value.getUTCHours(),
+    minute: value.getUTCMinutes(),
+  }
+}
+
+function vnNowText(date = new Date()) {
+  return new Intl.DateTimeFormat('vi-VN', {
+    timeZone: 'Asia/Ho_Chi_Minh',
+    hour12: false,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  }).format(date)
 }
 
 function chatTitle(chat) {
@@ -78,33 +108,28 @@ function splitMessage(text, max = 3900) {
   return parts
 }
 
-export function createTelegramBot({ db, log = console.log }) {
-  const getSetting = db.prepare('SELECT data FROM settings WHERE key=?')
-  const putSetting = db.prepare(
-    "INSERT INTO settings(key,data) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET data=excluded.data",
-  )
-  const selectChats = db.prepare(
-    'SELECT chat_id, title, username, registered_at FROM telegram_chats ORDER BY registered_at',
-  )
-  const selectChat = db.prepare('SELECT 1 FROM telegram_chats WHERE chat_id=?')
-  const insertChat = db.prepare(
-    'INSERT INTO telegram_chats(chat_id,title,username,registered_at) VALUES(?,?,?,?) ON CONFLICT(chat_id) DO UPDATE SET title=excluded.title, username=excluded.username',
-  )
-  const deleteChat = db.prepare('DELETE FROM telegram_chats WHERE chat_id=?')
-  const clearChats = db.prepare('DELETE FROM telegram_chats')
+function isLocalOrigin(origin) {
+  try {
+    const { hostname } = new URL(origin)
+    return hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '::1'
+  } catch {
+    return true
+  }
+}
 
-  let running = false
-  let generation = 0
-  let controller = null
-  let botUsername = ''
+export function createTelegramBot({ env, log = console.log } = {}) {
+  if (!env?.DB) throw new Error('Telegram bot cần binding D1 env.DB.')
+
+  const all = async (sql, ...params) =>
+    (await env.DB.prepare(sql).bind(...params).all()).results
+  const one = (sql, ...params) => env.DB.prepare(sql).bind(...params).first()
+  const run = (sql, ...params) => env.DB.prepare(sql).bind(...params).run()
+
   let lastError = ''
-  let schedulerStarted = false
-  let dailyBusy = false
-  let retryTimer = null
 
-  function loadConfig() {
+  async function loadConfig() {
     let config = { ...DEFAULT_CONFIG }
-    const row = getSetting.get(CONFIG_KEY)
+    const row = await one('SELECT data FROM settings WHERE key=?', CONFIG_KEY)
     if (row) {
       try {
         config = { ...config, ...JSON.parse(row.data) }
@@ -112,19 +137,32 @@ export function createTelegramBot({ db, log = console.log }) {
         // Dữ liệu hỏng: dùng cấu hình mặc định.
       }
     }
+    let changed = false
     if (!config.registrationCode) {
       config.registrationCode = makeCode()
-      saveConfig(config)
+      changed = true
     }
+    if (!config.webhookSecret) {
+      config.webhookSecret = randomBytes(16).toString('hex')
+      changed = true
+    }
+    if (changed) await saveConfig(config)
     return config
   }
 
-  function saveConfig(config) {
-    putSetting.run(CONFIG_KEY, JSON.stringify(config))
+  async function saveConfig(config) {
+    await run(
+      'INSERT INTO settings(key,data) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET data=excluded.data',
+      CONFIG_KEY,
+      JSON.stringify(config),
+    )
   }
 
-  function chats() {
-    return selectChats.all().map((row) => ({
+  async function chats() {
+    const rows = await all(
+      'SELECT chat_id, title, username, registered_at FROM telegram_chats ORDER BY registered_at',
+    )
+    return rows.map((row) => ({
       chatId: String(row.chat_id),
       title: row.title,
       username: row.username || '',
@@ -132,12 +170,12 @@ export function createTelegramBot({ db, log = console.log }) {
     }))
   }
 
-  function isRegistered(chatId) {
-    return Boolean(selectChat.get(String(chatId)))
+  async function isRegistered(chatId) {
+    return Boolean(await one('SELECT 1 FROM telegram_chats WHERE chat_id=?', String(chatId)))
   }
 
-  function appSettings() {
-    const row = getSetting.get('main')
+  async function appSettings() {
+    const row = await one("SELECT data FROM settings WHERE key='main'")
     if (!row) return { ...DEFAULT_SETTINGS }
     try {
       return { ...DEFAULT_SETTINGS, ...JSON.parse(row.data) }
@@ -146,26 +184,26 @@ export function createTelegramBot({ db, log = console.log }) {
     }
   }
 
-  function allShifts() {
-    return db
-      .prepare('SELECT data FROM shifts ORDER BY date, start')
-      .all()
-      .map((row) => JSON.parse(row.data))
+  async function allShifts() {
+    const rows = await all('SELECT data FROM shifts ORDER BY date, start')
+    return rows.map((row) => JSON.parse(row.data))
   }
 
-  function status() {
-    const config = loadConfig()
+  async function status() {
+    const config = await loadConfig()
     return {
       configured: Boolean(config.botToken),
       tokenHint: config.botToken ? `••••${config.botToken.slice(-4)}` : '',
       enabled: config.enabled !== false,
       notifyTime: config.notifyTime || '23:59',
-      botUsername: botUsername || config.botUsername || '',
+      botUsername: config.botUsername || '',
       registrationCode: config.registrationCode,
-      chats: chats(),
+      chats: await chats(),
       lastError,
       lastSentDate: config.lastSentDate || '',
-      running,
+      // Không còn polling: bot chạy qua webhook + cron nên luôn "running"
+      // khi đã có token.
+      running: Boolean(config.botToken),
     }
   }
 
@@ -190,7 +228,7 @@ export function createTelegramBot({ db, log = console.log }) {
   }
 
   async function sendMessage(chatId, text) {
-    const config = loadConfig()
+    const config = await loadConfig()
     if (!config.botToken) throw new Error('Bot Telegram chưa được cấu hình.')
     for (const part of splitMessage(String(text))) {
       await telegramApi(config.botToken, 'sendMessage', {
@@ -202,7 +240,7 @@ export function createTelegramBot({ db, log = console.log }) {
   }
 
   async function sendDocument(chatId, buffer, filename, caption = '', mimeType) {
-    const config = loadConfig()
+    const config = await loadConfig()
     if (!config.botToken) throw new Error('Bot Telegram chưa được cấu hình.')
     const form = new FormData()
     form.append('chat_id', String(chatId))
@@ -221,8 +259,8 @@ export function createTelegramBot({ db, log = console.log }) {
     return data.result
   }
 
-  function targetChats(chatId) {
-    const list = chats()
+  async function targetChats(chatId) {
+    const list = await chats()
     if (chatId) {
       const found = list.find((chat) => chat.chatId === String(chatId))
       if (!found) throw new Error('Không tìm thấy tài khoản Telegram này.')
@@ -233,16 +271,13 @@ export function createTelegramBot({ db, log = console.log }) {
   }
 
   async function sendTest(chatId) {
-    const targets = targetChats(chatId)
+    const targets = await targetChats(chatId)
     const result = { sent: 0, failed: 0, errors: [] }
     for (const chat of targets) {
       try {
         await sendMessage(
           chat.chatId,
-          `🔔 Tin nhắn thử từ Chấm công\n\nKết nối Telegram đã hoạt động tốt.\nThời gian: ${new Date().toLocaleString(
-            'vi-VN',
-            { hour12: false },
-          )}`,
+          `🔔 Tin nhắn thử từ Chấm công\n\nKết nối Telegram đã hoạt động tốt.\nThời gian: ${vnNowText()}`,
         )
         result.sent += 1
       } catch (error) {
@@ -253,9 +288,9 @@ export function createTelegramBot({ db, log = console.log }) {
     return result
   }
 
-  function buildNotification(kind, month) {
-    const settings = appSettings()
-    const shifts = allShifts()
+  async function buildNotification(kind, month) {
+    const settings = await appSettings()
+    const shifts = await allShifts()
     const now = new Date()
     const targetMonth = parseMonthArg(month) || localMonthKey(now)
 
@@ -308,11 +343,11 @@ export function createTelegramBot({ db, log = console.log }) {
   }
 
   async function sendNow(kind, month, chatId) {
-    const targets = targetChats(chatId)
-    const payload = buildNotification(kind, month)
+    const targets = await targetChats(chatId)
+    const payload = await buildNotification(kind, month)
     if (payload.needsXlsx) {
-      const settings = appSettings()
-      payload.document.buffer = await buildPayrollXlsx(allShifts(), settings, payload.month)
+      const settings = await appSettings()
+      payload.document.buffer = await buildPayrollXlsx(await allShifts(), settings, payload.month)
     }
 
     const result = { sent: 0, failed: 0, errors: [] }
@@ -337,53 +372,42 @@ export function createTelegramBot({ db, log = console.log }) {
     return result
   }
 
-  function ensureScheduler() {
-    if (schedulerStarted) return
-    schedulerStarted = true
-    const timer = setInterval(() => {
-      void maybeSendDaily()
-    }, 15_000)
-    timer.unref?.()
-  }
-
-  async function maybeSendDaily() {
-    if (dailyBusy) return
-    const config = loadConfig()
+  /**
+   * Cron Trigger gọi hàm này. Chỉ gửi khi đang trong cửa sổ 15 phút sau giờ
+   * thông báo đã cấu hình và chưa gửi trong ngày (giờ Việt Nam).
+   */
+  async function runDailyReminder() {
+    const config = await loadConfig()
     if (!config.botToken || config.enabled === false) return
 
-    const now = new Date()
-    const today = localDateKey(now)
-    if (config.lastSentDate === today) return
+    const clock = vnClock()
+    if (config.lastSentDate === clock.dateKey) return
 
     const [hour, minute] = String(config.notifyTime || '23:59')
       .split(':')
       .map(Number)
-    const target = new Date(now.getFullYear(), now.getMonth(), now.getDate(), hour, minute, 0, 0)
-    if (now < target) return
-    if (now.getTime() - target.getTime() > 15 * 60 * 1000) return
+    const targetMinutes = hour * 60 + minute
+    const nowMinutes = clock.hour * 60 + clock.minute
+    if (nowMinutes < targetMinutes) return
+    if (nowMinutes - targetMinutes > 15) return
 
-    const targets = chats()
+    const targets = await chats()
     if (targets.length === 0) return
 
-    dailyBusy = true
-    const marked = loadConfig()
-    marked.lastSentDate = today
-    saveConfig(marked)
+    const marked = await loadConfig()
+    marked.lastSentDate = clock.dateKey
+    await saveConfig(marked)
 
-    try {
-      const daily = buildDailyAttendanceText(allShifts(), appSettings(), today)
-      const text = `${daily.title}\n\n${daily.text}`
-      for (const chat of targets) {
-        try {
-          await sendMessage(chat.chatId, text)
-        } catch (error) {
-          log(`Telegram: không gửi được thông báo cho ${chat.chatId}: ${error.message}`)
-        }
+    const daily = buildDailyAttendanceText(await allShifts(), await appSettings(), clock.dateKey)
+    const text = `${daily.title}\n\n${daily.text}`
+    for (const chat of targets) {
+      try {
+        await sendMessage(chat.chatId, text)
+      } catch (error) {
+        log(`Telegram: không gửi được thông báo cho ${chat.chatId}: ${error.message}`)
       }
-      log(`Telegram: đã gửi thông báo chấm công ngày ${today} cho ${targets.length} tài khoản`)
-    } finally {
-      dailyBusy = false
     }
+    log(`Telegram: đã gửi thông báo chấm công ngày ${clock.dateKey} cho ${targets.length} tài khoản`)
   }
 
   function reply(chatId, text) {
@@ -404,10 +428,10 @@ export function createTelegramBot({ db, log = console.log }) {
     const command = head.startsWith('/')
       ? head.slice(1).split('@')[0].toLowerCase()
       : head.toLowerCase()
-    const config = loadConfig()
+    const config = await loadConfig()
 
     if (['start', 'batdau', 'dangky', 'register'].includes(command)) {
-      if (isRegistered(chatId)) {
+      if (await isRegistered(chatId)) {
         await reply(
           chatId,
           `Bạn đã đăng ký nhận thông báo chấm công.\nGiờ thông báo: ${config.notifyTime} hằng ngày.\nGõ /help để xem các lệnh.`,
@@ -429,7 +453,13 @@ export function createTelegramBot({ db, log = console.log }) {
         )
         return
       }
-      insertChat.run(chatId, chatTitle(chat).slice(0, 240), chat.username || '', Date.now())
+      await run(
+        'INSERT INTO telegram_chats(chat_id,title,username,registered_at) VALUES(?,?,?,?) ON CONFLICT(chat_id) DO UPDATE SET title=excluded.title, username=excluded.username',
+        chatId,
+        chatTitle(chat).slice(0, 240),
+        chat.username || '',
+        Date.now(),
+      )
       await reply(
         chatId,
         `✅ Đã đăng ký nhận thông báo chấm công.\n\nGiờ thông báo: ${config.notifyTime} hằng ngày.\nGõ /help để xem các lệnh.`,
@@ -443,12 +473,12 @@ export function createTelegramBot({ db, log = console.log }) {
     }
 
     if (['huy', 'unregister', 'stop'].includes(command)) {
-      deleteChat.run(chatId)
+      await run('DELETE FROM telegram_chats WHERE chat_id=?', chatId)
       await reply(chatId, 'Đã hủy đăng ký nhận thông báo. Gửi /start <mã> để đăng ký lại.')
       return
     }
 
-    if (!isRegistered(chatId)) {
+    if (!(await isRegistered(chatId))) {
       await reply(
         chatId,
         `Bạn chưa đăng ký nhận thông báo.\nGửi /start MÃ_ĐĂNG_KÝ để đăng ký.\nMã đăng ký có trong ứng dụng: Cài đặt → Bot Telegram.`,
@@ -457,7 +487,11 @@ export function createTelegramBot({ db, log = console.log }) {
     }
 
     if (['homnay', 'today', 'hn'].includes(command)) {
-      const daily = buildDailyAttendanceText(allShifts(), appSettings(), localDateKey(new Date()))
+      const daily = buildDailyAttendanceText(
+        await allShifts(),
+        await appSettings(),
+        localDateKey(new Date()),
+      )
       await reply(chatId, `${daily.title}\n\n${daily.text}`)
       return
     }
@@ -469,7 +503,7 @@ export function createTelegramBot({ db, log = console.log }) {
         await reply(chatId, 'Tháng không hợp lệ. Dùng dạng MM/YYYY hoặc YYYY-MM, ví dụ /thang 12/2026.')
         return
       }
-      const text = buildAttendanceText(allShifts(), appSettings(), month)
+      const text = buildAttendanceText(await allShifts(), await appSettings(), month)
       await reply(chatId, `📅 Bảng công ${monthLabel(month)}\n\n${text}`)
       return
     }
@@ -481,8 +515,8 @@ export function createTelegramBot({ db, log = console.log }) {
         await reply(chatId, 'Tháng không hợp lệ. Dùng dạng MM/YYYY hoặc YYYY-MM, ví dụ /luong 12/2026.')
         return
       }
-      const settings = appSettings()
-      const shifts = allShifts()
+      const settings = await appSettings()
+      const shifts = await allShifts()
       await reply(chatId, buildPayrollSummaryText(shifts, settings, month))
       try {
         await sendDocument(
@@ -505,8 +539,8 @@ export function createTelegramBot({ db, log = console.log }) {
         await reply(chatId, 'Tháng không hợp lệ. Dùng dạng MM/YYYY hoặc YYYY-MM, ví dụ /excel 12/2026.')
         return
       }
-      const settings = appSettings()
-      const shifts = allShifts()
+      const settings = await appSettings()
+      const shifts = await allShifts()
       await reply(chatId, buildPayrollSummaryText(shifts, settings, month))
       try {
         const buffer = await buildPayrollXlsx(shifts, settings, month)
@@ -526,57 +560,6 @@ export function createTelegramBot({ db, log = console.log }) {
     await reply(chatId, `Không hiểu lệnh "${raw}".\n\n${HELP_TEXT}`)
   }
 
-  async function pollLoop(myGeneration) {
-    while (running && myGeneration === generation) {
-      const config = loadConfig()
-      if (!config.botToken) {
-        await sleep(1500)
-        continue
-      }
-
-      controller = new AbortController()
-      const pollController = controller
-      try {
-        const updates = await telegramApi(
-          config.botToken,
-          'getUpdates',
-          {
-            offset: Number(config.lastUpdateId || 0) + 1,
-            timeout: 25,
-            allowed_updates: ['message'],
-          },
-          pollController.signal,
-        )
-        if (!running || myGeneration !== generation) break
-
-        if (updates.length > 0) {
-          const next = loadConfig()
-          next.lastUpdateId = Math.max(
-            Number(next.lastUpdateId || 0),
-            ...updates.map((update) => update.update_id),
-          )
-          saveConfig(next)
-          for (const update of updates) {
-            try {
-              await handleUpdate(update)
-            } catch (error) {
-              log(`Telegram: lỗi xử lý tin nhắn: ${error.message}`)
-            }
-          }
-          lastError = ''
-        }
-      } catch (error) {
-        if (!running || myGeneration !== generation) break
-        if (error.name === 'AbortError') break
-        lastError = error.message
-        log(`Telegram polling: ${error.message}`)
-        await sleep(5000)
-      } finally {
-        if (controller === pollController) controller = null
-      }
-    }
-  }
-
   async function setCommands(token) {
     const commands = [
       { command: 'start', description: 'Đăng ký nhận thông báo' },
@@ -590,71 +573,33 @@ export function createTelegramBot({ db, log = console.log }) {
     await telegramApi(token, 'setMyCommands', { commands })
   }
 
-  async function start() {
-    ensureScheduler()
-    if (running) return
-
-    const config = loadConfig()
-    if (!config.botToken) return
-
-    if (retryTimer) {
-      clearTimeout(retryTimer)
-      retryTimer = null
-    }
-
-    generation += 1
-    const myGeneration = generation
-    running = true
-
-    try {
-      const me = await verifyToken(config.botToken)
-      botUsername = me.username || ''
-      if (config.botUsername !== botUsername) {
-        const next = loadConfig()
-        next.botUsername = botUsername
-        saveConfig(next)
-      }
-      await telegramApi(config.botToken, 'deleteWebhook', { drop_pending_updates: false }).catch(
-        () => {},
-      )
-      await setCommands(config.botToken).catch(() => {})
-      lastError = ''
-      log(`Telegram bot @${botUsername} đã kết nối`)
-      if (running && myGeneration === generation) {
-        void pollLoop(myGeneration)
-      }
-    } catch (error) {
-      lastError = `Không kết nối được bot: ${error.message}`
-      running = false
-      log(lastError)
-      retryTimer = setTimeout(() => {
-        retryTimer = null
-        if (loadConfig().botToken) void start()
-      }, 60_000)
-      retryTimer.unref?.()
-    }
+  /**
+   * Đăng ký webhook với Telegram. Workers không thể long-poll getUpdates nên
+   * bot nhận lệnh qua POST /api/telegram/webhook/<webhookSecret>.
+   */
+  async function ensureWebhook(config, origin) {
+    if (!config.botToken || !origin || isLocalOrigin(origin)) return false
+    const url = `${origin.replace(/\/+$/, '')}/api/telegram/webhook/${config.webhookSecret}`
+    await telegramApi(config.botToken, 'setWebhook', {
+      url,
+      allowed_updates: ['message'],
+      drop_pending_updates: false,
+      secret_token: config.webhookSecret,
+    })
+    await setCommands(config.botToken).catch(() => {})
+    return true
   }
 
-  async function stop() {
-    running = false
-    generation += 1
-    if (controller) {
-      controller.abort()
-      controller = null
-    }
-    if (retryTimer) {
-      clearTimeout(retryTimer)
-      retryTimer = null
-    }
+  async function verifyWebhookSecret(secret) {
+    const config = await loadConfig()
+    if (!config.webhookSecret || !secret) return false
+    const a = Buffer.from(String(secret))
+    const b = Buffer.from(String(config.webhookSecret))
+    return a.length === b.length && timingSafeEqual(a, b)
   }
 
-  async function restart() {
-    await stop()
-    await start()
-  }
-
-  async function updateSettings({ botToken, enabled, notifyTime } = {}) {
-    const config = loadConfig()
+  async function updateSettings({ botToken, enabled, notifyTime } = {}, options = {}) {
+    const config = await loadConfig()
     let tokenChanged = false
 
     if (typeof botToken === 'string' && botToken.trim()) {
@@ -663,7 +608,6 @@ export function createTelegramBot({ db, log = console.log }) {
         const me = await verifyToken(nextToken)
         config.botToken = nextToken
         config.botUsername = me.username || ''
-        botUsername = me.username || ''
         tokenChanged = true
         lastError = ''
       }
@@ -679,44 +623,48 @@ export function createTelegramBot({ db, log = console.log }) {
       config.notifyTime = nextTime
     }
 
-    saveConfig(config)
+    await saveConfig(config)
 
-    if (tokenChanged) await restart()
-    else if (config.botToken && !running) void start()
+    try {
+      await ensureWebhook(config, options.origin)
+    } catch (error) {
+      lastError = `Không đăng ký được webhook: ${error.message}`
+      log(lastError)
+      if (tokenChanged) throw error
+    }
 
     return status()
   }
 
-  function regenerateCode() {
-    const config = loadConfig()
+  async function regenerateCode() {
+    const config = await loadConfig()
     config.registrationCode = makeCode()
-    saveConfig(config)
+    await saveConfig(config)
     return status()
   }
 
-  function removeChat(chatId) {
-    deleteChat.run(String(chatId))
+  async function removeChat(chatId) {
+    await run('DELETE FROM telegram_chats WHERE chat_id=?', String(chatId))
     return status()
   }
 
   async function clear() {
-    await stop()
-    const config = loadConfig()
+    const config = await loadConfig()
+    const token = config.botToken
     config.botToken = ''
     config.botUsername = ''
     config.lastUpdateId = 0
     config.lastSentDate = ''
-    saveConfig(config)
-    clearChats.run()
-    botUsername = ''
+    await saveConfig(config)
+    await run('DELETE FROM telegram_chats')
+    if (token) {
+      await telegramApi(token, 'deleteWebhook', { drop_pending_updates: false }).catch(() => {})
+    }
     lastError = ''
     return status()
   }
 
   return {
-    start,
-    stop,
-    restart,
     status,
     updateSettings,
     regenerateCode,
@@ -725,6 +673,9 @@ export function createTelegramBot({ db, log = console.log }) {
     sendNow,
     clear,
     handleUpdate,
-    maybeSendDaily,
+    runDailyReminder,
+    maybeSendDaily: runDailyReminder,
+    ensureWebhook,
+    verifyWebhookSecret,
   }
 }
